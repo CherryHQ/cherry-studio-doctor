@@ -65,6 +65,13 @@
       progressDesc: '修复过程会自动校验并保护数据，失败时会自动恢复；你也可以随时取消。',
       progressStage: '阶段 {index}/{total}',
       progressElapsed: '已用 {time}',
+      progressWaiting: '正在等待 Cherry Studio 退出',
+      progressDiagnosing: '正在诊断数据',
+      progressValidating: '正在验证模型',
+      progressBackingUp: '正在创建数据备份',
+      progressRepairing: '修复助手正在分析和处理数据',
+      progressVerifying: '正在验证 Cherry Studio 能否启动',
+      techLog: '技术详情',
       cancelRepair: '取消修复',
       cancelConfirm: '停止修复？如果已经写入改动，Doctor 会先回滚到修复前的备份。',
       activityEmpty: '等待开始…',
@@ -230,6 +237,13 @@
         'Doctor validates every change and restores the backup automatically if anything fails. You can cancel at any time.',
       progressStage: 'Step {index}/{total}',
       progressElapsed: 'Elapsed {time}',
+      progressWaiting: 'Waiting for Cherry Studio to exit',
+      progressDiagnosing: 'Diagnosing the data',
+      progressValidating: 'Validating the model',
+      progressBackingUp: 'Creating the data backup',
+      progressRepairing: 'The repair assistant is analyzing and working on the data',
+      progressVerifying: 'Verifying that Cherry Studio starts',
+      techLog: 'Technical log',
       cancelRepair: 'Cancel repair',
       cancelConfirm: 'Stop the repair? If a change was already written, Doctor rolls back to the backup first.',
       activityEmpty: 'Waiting to start…',
@@ -840,29 +854,6 @@
     }
   }
 
-  function activityLabel(item) {
-    if (item.kind === 'tool') {
-      const steps = t('activitySteps') || {}
-      const label = item.name ? steps[item.name] || t('activityWork') : t('activityWork')
-      return item.ok === false ? `${label} · ${t('activityFailed')}` : label
-    }
-    if (item.kind === 'model') {
-      const label = item.ok ? t('modelOk') : t('modelBad')
-      return item.name ? `${label} · ${item.name}` : label
-    }
-    if (item.kind === 'error') return t('activityError')
-    if (item.kind === 'note' || item.kind === 'result' || item.text) return item.text || item.summary || ''
-    return item.summary || ''
-  }
-
-  function activityDetail(item) {
-    let raw = ''
-    if (item.kind === 'tool') raw = [item.name, item.summary].filter(Boolean).join(' · ')
-    else if (item.kind === 'model' || item.kind === 'error') raw = item.summary || ''
-    if (!raw) return ''
-    return `<details class="activity-detail"><summary>${esc(t('details'))}</summary><div>${esc(raw)}</div></details>`
-  }
-
   function activityForView() {
     const items = state.activity || []
     const view = activeView()
@@ -902,38 +893,60 @@
     return t('progressStage').replace('{index}', String(index + 1)).replace('{total}', String(steps.length))
   }
 
+  function progressText(phase) {
+    const key = {
+      waiting: 'progressWaiting',
+      diagnosing: 'progressDiagnosing',
+      validating: 'progressValidating',
+      'backing-up': 'progressBackingUp',
+      repairing: 'progressRepairing',
+      verifying: 'progressVerifying'
+    }[phase]
+    return key ? t(key) : ''
+  }
+
   function activityCard() {
-    const items = activityForView()
+    const all = activityForView()
+    // Only milestones reach the main list; SQL, tool calls, and model prose
+    // would bury them for someone just waiting for their data back.
+    const milestones = all.filter((item) => item.kind === 'step' || item.kind === 'error')
+    const technical = all.filter((item) => item.kind !== 'step' && item.kind !== 'error')
+    const items = milestones
       .map((item) => {
-        const text = activityLabel(item)
-        const long = (item.kind === 'note' || item.kind === 'result') && text.length > 220
-        const body = long
-          ? `<details><summary>${esc(text.slice(0, 140))}…</summary><div>${esc(text)}</div></details>`
-          : esc(text)
         const time = item.ts ? new Date(item.ts).toLocaleTimeString() : ''
-        // A failed read-only probe is routine (the agent retries), so keep it
-        // neutral instead of flagging the repair as broken.
-        const failed = item.ok === false && !['note', 'tool'].includes(item.kind)
-        const skipped = item.ok === false && item.kind === 'tool'
-        return `<div class="activity-item ${esc(item.kind)} ${failed ? 'error' : ''} ${skipped ? 'muted' : ''}">
+        const failed = item.ok === false
+        return `<div class="activity-item ${esc(item.kind)} ${failed ? 'error' : ''}">
           <span class="activity-icon">${activityIcon(item.kind)}</span>
-          <div class="activity-text" ${item.kind === 'note' ? 'style="white-space:pre-wrap"' : ''}>${body}${activityDetail(item)}</div>
+          <div class="activity-text">${esc(item.summary)}</div>
           <span class="activity-time">${esc(time)}</span>
         </div>`
       })
       .join('')
+    const technicalItems = technical
+      .slice(-160)
+      .map((item) => {
+        const time = item.ts ? new Date(item.ts).toLocaleTimeString() : ''
+        const raw = [item.name, item.summary].filter(Boolean).join(' · ')
+        return `<div class="tech-item ${item.ok === false ? 'muted' : ''}">
+          <span class="tech-time">${esc(time)}</span>
+          <span class="tech-text" title="${esc(raw)}">${esc(raw)}</span>
+        </div>`
+      })
+      .join('')
+    const techBlock = technical.length
+      ? `<details class="tech-log"><summary>${esc(t('techLog'))}</summary><div class="tech-items">${technicalItems}</div></details>`
+      : ''
     const diagnosing = ['diagnose', 'model', 'confirm'].includes(activeView())
     const title = diagnosing ? t('activityTitle') : t('progressTitle')
     const desc = diagnosing ? t('activityDesc') : t('progressDesc')
     const phase = phaseOf(state)
     const cancelable = ['backing-up', 'repairing', 'verifying'].includes(phase)
     const busy = isBusy(state)
-    const latest = (state.activity || []).at(-1)
-    const progress =
-      busy && latest?.summary
-        ? `<div class="progress-line" role="status"><span class="spinner"></span><span>${esc(latest.summary)}</span>
+    const running = busy ? progressText(phase) : ''
+    const progress = running
+      ? `<div class="progress-line" role="status"><span class="spinner"></span><span>${esc(running)}</span>
             <span class="progress-meta">${esc(stageText())} <span data-elapsed>${esc(elapsedText())}</span></span></div>`
-        : ''
+      : ''
     const backupChip = state.backup
       ? `<span class="badge ok" title="${esc(state.backup.path)}">${esc(t('backedUp'))}${
           state.backup.size ? ` · ${esc(formatBytes(state.backup.size))}` : ''
@@ -950,6 +963,7 @@
       </div>
       ${progress}
       <div class="activity" id="activity">${items || `<div class="empty">${esc(t('activityEmpty'))}</div>`}</div>
+      ${techBlock}
     </section>`
   }
 
