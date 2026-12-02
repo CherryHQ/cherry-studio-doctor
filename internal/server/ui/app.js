@@ -738,7 +738,8 @@
           ? `<details><summary>${esc(text.slice(0, 180))}…</summary><div>${esc(text)}</div></details>`
           : esc(text)
         const time = item.ts ? new Date(item.ts).toLocaleTimeString() : ''
-        return `<div class="activity-item ${esc(item.kind)} ${item.ok === false ? 'error' : ''}">
+        const failed = item.ok === false && item.kind !== 'note'
+        return `<div class="activity-item ${esc(item.kind)} ${failed ? 'error' : ''}">
           <span class="activity-icon">${activityIcon(item.kind)}</span>
           <div class="activity-text" ${item.kind === 'note' ? 'style="white-space:pre-wrap"' : ''}>${body}${activityDetail(item)}</div>
           <span class="activity-time">${esc(time)}</span>
