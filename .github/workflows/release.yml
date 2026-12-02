@@ -57,18 +57,97 @@ jobs:
           go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${version}" -o "dist/${{ matrix.asset }}" .
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
+          name: raw-${{ matrix.asset }}
           path: dist/${{ matrix.asset }}
           if-no-files-found: error
 
-  release:
+  # Signs and notarizes the macOS binaries when Apple credentials are configured.
+  # Without them this job does nothing and the raw artifacts are published as-is.
+  sign-macos:
     needs: build
+    runs-on: macos-latest
+    env:
+      MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: raw-cherry-studio-doctor-darwin-*
+          path: signed
+          merge-multiple: true
+      - name: Sign macOS binaries
+        if: env.MACOS_CERT_P12 != '' && env.MACOS_CERT_PASSWORD != ''
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/doctor-signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          echo "$MACOS_CERT_P12" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          identity="$MACOS_SIGN_IDENTITY"
+          if [ -z "$identity" ]; then
+            identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(.*\)"/\1/p' | head -n 1)
+          fi
+          if [ -z "$identity" ]; then
+            echo "No code signing identity found in the imported certificate"
+            exit 1
+          fi
+          echo "Signing with: $identity"
+          for file in signed/cherry-studio-doctor-darwin-arm64 signed/cherry-studio-doctor-darwin-amd64; do
+            codesign --force --options runtime --timestamp --sign "$identity" "$file"
+            codesign --verify --strict --verbose=2 "$file"
+          done
+          rm -f "$RUNNER_TEMP/cert.p12"
+      - name: Notarize macOS binaries
+        if: env.MACOS_CERT_P12 != '' && env.APPLE_ID != '' && env.APPLE_APP_SPECIFIC_PASSWORD != '' && env.APPLE_TEAM_ID != ''
+        run: |
+          set -euo pipefail
+          for file in signed/cherry-studio-doctor-darwin-arm64 signed/cherry-studio-doctor-darwin-amd64; do
+            ditto -c -k --sequesterRsrc "$file" "$file.zip"
+            xcrun notarytool submit "$file.zip" --apple-id "$APPLE_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+            rm -f "$file.zip"
+          done
+      - name: Remove signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/doctor-signing.keychain-db" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: env.MACOS_CERT_P12 != '' && env.MACOS_CERT_PASSWORD != ''
+        with:
+          name: signed-macos
+          path: signed/*
+          if-no-files-found: error
+
+  release:
+    needs: [build, sign-macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: assets
-          merge-multiple: true
+          path: artifacts
+      - name: Collect assets
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          if [ -d artifacts/signed-macos ]; then
+            cp artifacts/signed-macos/* assets/
+          fi
+          for dir in artifacts/raw-*; do
+            [ -d "$dir" ] || continue
+            for file in "$dir"/*; do
+              base=$(basename "$file")
+              [ -e "assets/$base" ] || cp "$file" "assets/$base"
+            done
+          done
+          ls -l assets
       - name: Checksums
         run: |
           cd assets

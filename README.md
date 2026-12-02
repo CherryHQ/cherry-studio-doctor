@@ -59,11 +59,13 @@ CI runs the same commands on every push and pull request, plus a build matrix fo
 Push a version tag; the release workflow tests, cross-compiles, and publishes raw binaries with a SHA-256 checksum file.
 
 ```sh
-git tag v0.1.1
+git tag v0.1.2
 git push origin v0.1.0
 ```
 
 Assets are named `cherry-studio-doctor-<goos>-<goarch>[.exe]` plus `checksums.txt`. The app downloads the asset for its platform, verifies the checksum, and stages it as `cherry-studio-doctor[.exe]`.
+
+When the repository has Apple signing secrets, the macOS binaries are signed with Developer ID (hardened runtime, secure timestamp) and submitted for notarization before publishing: `MACOS_CERT_P12` (base64 PKCS#12), `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. Without them the workflow still publishes unsigned binaries. Notarization of a bare Mach-O is validated online — there is no stapled ticket — and Cherry Studio re-signs the binary inside the app bundle anyway, so this mainly covers standalone use.
 
 ## Security notes
 
