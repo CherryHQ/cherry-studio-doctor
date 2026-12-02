@@ -63,6 +63,8 @@ func (s *Server) Start() (string, error) {
 	mux.HandleFunc("/api/rollback", s.protect(s.handleRollback))
 	mux.HandleFunc("/api/cleanup", s.protect(s.handleCleanup))
 	mux.HandleFunc("/api/report", s.protect(s.handleReport))
+	mux.HandleFunc("/api/reveal", s.protect(s.handleReveal))
+	mux.HandleFunc("/api/launch", s.protect(s.handleLaunch))
 	mux.HandleFunc("/api/quit", s.protect(s.handleQuit))
 
 	s.http = &http.Server{

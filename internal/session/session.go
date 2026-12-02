@@ -125,6 +125,8 @@ type Snapshot struct {
 	ModelRef       string              `json:"modelRef,omitempty"`
 	StartupDetail  string              `json:"startupDetail,omitempty"`
 	Error          string              `json:"error,omitempty"`
+	FailureKind    string              `json:"failureKind,omitempty"`
+	FailureDetail  string              `json:"failureDetail,omitempty"`
 	Version        int                 `json:"version"`
 }
 
@@ -133,32 +135,34 @@ type Session struct {
 	secrets *redact.Secrets
 	mu      sync.Mutex
 
-	phase       Phase
-	findings    []model.Finding
-	candidates  []model.Candidate
-	views       []CandidateView
-	attempts    []providers.Attempt
-	recommended string
-	selected    string
-	backup      *model.BackupResult
-	ledger      *ledger.Ledger
-	activity    []Activity
-	outcome     string
-	summary     string
-	reportPath  string
-	rollbackAt  string
-	appliedAt   string
-	lastError   string
-	registry    *providers.Registry
-	defaults    string
-	logsDir     string
-	bootConfig  string
-	dbPath      string
-	userData    string
-	dataSource  string
-	startup     string
-	startedAt   string
-	finishedAt  string
+	phase         Phase
+	findings      []model.Finding
+	candidates    []model.Candidate
+	views         []CandidateView
+	attempts      []providers.Attempt
+	recommended   string
+	selected      string
+	backup        *model.BackupResult
+	ledger        *ledger.Ledger
+	activity      []Activity
+	outcome       string
+	summary       string
+	reportPath    string
+	rollbackAt    string
+	appliedAt     string
+	lastError     string
+	failureKind   string
+	failureDetail string
+	registry      *providers.Registry
+	defaults      string
+	logsDir       string
+	bootConfig    string
+	dbPath        string
+	userData      string
+	dataSource    string
+	startup       string
+	startedAt     string
+	finishedAt    string
 
 	subscribers map[chan []byte]struct{}
 	broadcast   chan struct{}
@@ -242,6 +246,23 @@ func (s *Session) fail(err error) {
 	s.addActivity(Activity{Kind: "error", Summary: err.Error(), OK: false})
 }
 
+// setFailure records how a repair ended so the UI can tell "nothing was
+// written" apart from "rolled back" and "rollback failed".
+func (s *Session) setFailure(kind, detail string) {
+	s.mu.Lock()
+	s.failureKind = kind
+	s.failureDetail = s.secrets.Redact(detail)
+	s.mu.Unlock()
+	s.emit()
+}
+
+func (s *Session) clearFailure() {
+	s.mu.Lock()
+	s.failureKind = ""
+	s.failureDetail = ""
+	s.mu.Unlock()
+}
+
 func (s *Session) emit() {
 	s.mu.Lock()
 	data := s.snapshotLocked()
@@ -305,6 +326,8 @@ func (s *Session) snapshotLocked() Snapshot {
 		ModelRef:       s.selected,
 		StartupDetail:  s.startup,
 		Error:          s.lastError,
+		FailureKind:    s.failureKind,
+		FailureDetail:  s.failureDetail,
 		Version:        1,
 	}
 }
@@ -374,6 +397,7 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 		return fmt.Errorf("session is in phase %s", phase)
 	}
 
+	s.clearFailure()
 	s.phaseSet(PhaseDiagnose)
 	s.mu.Lock()
 	s.startup = ""
@@ -777,6 +801,7 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	if phase != PhaseReady && phase != PhaseFailed {
 		return fmt.Errorf("session is not ready (phase %s)", phase)
 	}
+	s.clearFailure()
 	if !s.cfg.Headless {
 		provided := strings.TrimSpace(request.Risk)
 		if provided != "我已知晓" && provided != "I understand" {
@@ -941,6 +966,7 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 		}
 		s.phaseSet(PhaseFailed)
 		reason := lastErrOr(lastErr, "the repair agent did not produce a verified fix")
+		s.setFailure("not-applied", reason.Error())
 		s.markFailed(reason.Error())
 		s.fail(reason)
 		s.writeReport("failed")
@@ -977,6 +1003,7 @@ func (s *Session) failWithRollback(detail string) {
 	s.mu.Unlock()
 	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
 	if !applied {
+		s.setFailure("not-applied", detail)
 		s.markFailed(detail)
 		s.phaseSet(PhaseFailed)
 		s.writeReport("failed")
@@ -985,6 +1012,7 @@ func (s *Session) failWithRollback(detail string) {
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Restoring the pre-repair backup", "正在恢复到修复前的状态"), OK: true})
 	location, err := s.rollbackLocked()
 	if err != nil {
+		s.setFailure("rollback-failed", err.Error())
 		s.markFailed(err.Error())
 		s.phaseSet(PhaseFailed)
 		s.fail(fmt.Errorf("rollback failed: %w", err))
@@ -995,6 +1023,7 @@ func (s *Session) failWithRollback(detail string) {
 	s.rollbackAt = location
 	s.outcome = "failed and rolled back"
 	s.mu.Unlock()
+	s.setFailure("rolled-back", detail)
 	s.phaseSet(PhaseRolledBack)
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Rolled back to the pre-repair data", "已恢复到修复前的数据"), OK: true})
 	s.writeReport("failed-rolled-back")
@@ -1063,6 +1092,7 @@ func (s *Session) Rollback() error {
 	s.rollbackAt = location
 	s.outcome = "rolled back"
 	s.mu.Unlock()
+	s.setFailure("rolled-back", "")
 	s.phaseSet(PhaseRolledBack)
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Rolled back to the pre-repair data", "已恢复到修复前的数据"), OK: true})
 	s.writeReport("rolled-back")

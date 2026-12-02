@@ -13,7 +13,8 @@
       startBody:
         'Doctor 会在本机检查数据库、日志与启动配置，并调用你已配置的模型给出最小修复。所有操作可撤销，修复前会先创建备份。',
       start: '开始诊断',
-      startNote: 'Doctor 在本机运行，API Key 不会离开这台电脑，也不会写入报告。',
+      startNote:
+        'Doctor 在本机运行，API Key 不会离开这台电脑，也不会写入报告；诊断时会把日志片段和数据库查询结果发送给你选择的模型服务商。',
       healthyTitle: 'Cherry Studio 可以正常启动',
       healthyDesc: '启动检查已通过，没有发现需要修复的启动问题。',
       healthyContinue: '仍然检查并修复',
@@ -31,7 +32,11 @@
       testing: '检测中',
       price: '价格',
       context: '上下文',
-      noCandidates: '没有找到可用的模型供应商与 API Key。请先在 Cherry Studio 中配置一个模型。',
+      noCandidates: '没有找到可用的模型供应商与 API Key。请先在 Cherry Studio 中配置一个模型，然后重新诊断。',
+      noModelTitle: '还缺一个可用的模型',
+      noModelDesc:
+        'Doctor 需要调用一个你已配置的模型来生成修复方案。请先在 Cherry Studio 中添加模型与 API Key，再回到这里重新诊断；如果 Cherry Studio 打不开，可以先打开数据目录检查配置。',
+      retryDiagnosis: '重新诊断',
       backupTitle: '备份范围',
       backupDesc: '选择修复前要保留的数据范围。',
       modeFull: '完整备份',
@@ -52,11 +57,15 @@
       progressDesc: '修复过程会自动校验并保护数据，失败时会自动恢复，你只需要等待结果。',
       activityEmpty: '等待开始…',
       resultOk: '修复成功',
-      resultOkDetail: 'Cherry Studio 已通过启动验证，修复结果已写入数据库。',
+      resultOkDetail: 'Cherry Studio 已重新启动并通过验证，修复结果已写入数据库，现在可以正常使用。',
       resultBad: '修复未完成',
-      resultBadDetail: 'Doctor 未通过验证，已尝试回滚。你可以查看报告或手动回滚。',
+      resultBadDetail: '修复没有写入任何数据，你的数据保持原样。可以下载报告后稍后再试。',
       resultRolled: '已回滚',
-      resultRolledDetail: '数据库已恢复到修复前的备份。',
+      resultRolledDetail: '修复未通过验证，数据库已恢复到修复前的备份，你的数据是完整的。',
+      resultRollbackFailed: '回滚没有完成',
+      resultRollbackFailedDetail:
+        '自动回滚失败，当前数据可能仍处于被修改的状态。请先下载报告并打开数据目录，在确认数据恢复前不要继续使用 Cherry Studio。',
+      reason: '原因',
       summary: '模型结论',
       details: '技术详情',
       moreModels: '更多服务商模型（{count}）',
@@ -86,6 +95,11 @@
         finish: '已总结修复结果'
       },
       report: '下载报告',
+      openBackup: '打开备份位置',
+      openData: '打开数据目录',
+      launchApp: '打开 Cherry Studio',
+      finish: '保留备份并关闭页面',
+      launchFailed: '未能启动 Cherry Studio',
       rollback: '回滚到备份',
       rollbackConfirm: '将用修复前的备份覆盖当前数据库，并隔离当前文件。继续？',
       cleanup: '清理文件',
@@ -149,7 +163,8 @@
       startBody:
         'Doctor inspects the database, logs, and boot configuration on this machine, then asks one of your configured models for the smallest safe fix. Every change can be rolled back, and a backup is created first.',
       start: 'Start diagnosis',
-      startNote: 'Doctor runs locally. API keys never leave this machine and are never written to the report.',
+      startNote:
+        'Doctor runs locally. API keys never leave this machine and are never written to the report; log excerpts and database query results go to the model provider you choose.',
       healthyTitle: 'Cherry Studio starts normally',
       healthyDesc: 'The startup check passed and found no startup problem to repair.',
       healthyContinue: 'Check and repair anyway',
@@ -167,7 +182,11 @@
       testing: 'Testing',
       price: 'Price',
       context: 'Context',
-      noCandidates: 'No enabled provider with an API key was found. Configure a model in Cherry Studio first.',
+      noCandidates: 'No enabled provider with an API key was found. Configure a model in Cherry Studio, then diagnose again.',
+      noModelTitle: 'A usable model is still missing',
+      noModelDesc:
+        'Doctor needs one of your configured models to draft a fix. Add a model and API key in Cherry Studio, then diagnose again. If Cherry Studio cannot start, open the data folder to check the configuration first.',
+      retryDiagnosis: 'Diagnose again',
       backupTitle: 'Backup scope',
       backupDesc: 'Choose how much data to preserve before the repair.',
       modeFull: 'Full backup',
@@ -190,12 +209,18 @@
         'Doctor validates every change and restores the backup automatically if anything fails, so you can just wait for the result.',
       activityEmpty: 'Waiting to start…',
       resultOk: 'Repair succeeded',
-      resultOkDetail: 'Cherry Studio passed the startup check, and the fix is now in the database.',
+      resultOkDetail:
+        'Cherry Studio restarted and passed verification. The fix is in the database, and the app is ready to use.',
       resultBad: 'Repair did not finish',
       resultBadDetail:
-        'Doctor did not pass verification and attempted a rollback. Review the report or roll back manually.',
+        'Nothing was written, so your data is unchanged. Download the report and try again later.',
       resultRolled: 'Rolled back',
-      resultRolledDetail: 'The database was restored from the pre-repair backup.',
+      resultRolledDetail:
+        'Verification failed and the database was restored from the pre-repair backup. Your data is intact.',
+      resultRollbackFailed: 'Rollback did not finish',
+      resultRollbackFailedDetail:
+        'Automatic rollback failed, so the current data may still contain a partial change. Download the report and open the data folder; do not keep using Cherry Studio until you confirm the data is restored.',
+      reason: 'Reason',
       summary: 'Model summary',
       details: 'Technical details',
       moreModels: 'More provider models ({count})',
@@ -225,6 +250,11 @@
         finish: 'Wrapped up the repair'
       },
       report: 'Download report',
+      openBackup: 'Open backup folder',
+      openData: 'Open data folder',
+      launchApp: 'Open Cherry Studio',
+      finish: 'Keep backup and close',
+      launchFailed: 'Could not start Cherry Studio',
       rollback: 'Roll back to backup',
       rollbackConfirm:
         'Overwrite the current database with the pre-repair backup and quarantine the current files. Continue?',
@@ -461,10 +491,18 @@
         )
         break
       case 'model':
-        blocks.push(state.candidates?.length ? modelCard() : activityCard())
+        blocks.push(
+          state.candidates?.length
+            ? modelCard()
+            : ['ready', 'failed', 'rolled-back'].includes(phase)
+              ? noModelCard()
+              : activityCard()
+        )
         break
       case 'confirm':
-        if (!state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
+        if (!selectedLabel(state) && ['ready', 'failed', 'rolled-back'].includes(phase) && !state.backup) {
+          blocks.push(noModelCard())
+        } else if (!state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
           blocks.push(backupCard())
           blocks.push(riskCard())
         } else {
@@ -483,7 +521,7 @@
     }
 
     if (!isBusy(state) && reachedSteps().length > 1) {
-      const startHere = view === 'confirm' && confirmStartable()
+      const startHere = view === 'confirm' && confirmStartable() && Boolean(selectedLabel(state))
       const next = stepNeighbor(1)
       const action = startHere
         ? `<button class="button" id="startButton" ${selectedLabel(state) ? '' : 'disabled'}>
@@ -677,6 +715,20 @@
     </section>`
   }
 
+  function noModelCard() {
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('noModelTitle'))}</h2><p class="card-desc">${esc(t('noModelDesc'))}</p></div>
+      </div>
+      <div class="inline-actions">
+        <button class="button secondary small" data-reveal="data">${esc(t('openData'))}</button>
+        <button class="button ghost small" id="retryDiagnosis" ${busyAction === 'prepare' ? 'disabled' : ''}>
+          ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}${esc(t('retryDiagnosis'))}
+        </button>
+      </div>
+    </section>`
+  }
+
   function backupCard() {
     const mode = state.backupMode || 'db'
     const modes = [
@@ -786,8 +838,11 @@
           ? `<details><summary>${esc(text.slice(0, 180))}…</summary><div>${esc(text)}</div></details>`
           : esc(text)
         const time = item.ts ? new Date(item.ts).toLocaleTimeString() : ''
-        const failed = item.ok === false && item.kind !== 'note'
-        return `<div class="activity-item ${esc(item.kind)} ${failed ? 'error' : ''}">
+        // A failed read-only probe is routine (the agent retries), so keep it
+        // neutral instead of flagging the repair as broken.
+        const failed = item.ok === false && !['note', 'tool'].includes(item.kind)
+        const skipped = item.ok === false && item.kind === 'tool'
+        return `<div class="activity-item ${esc(item.kind)} ${failed ? 'error' : ''} ${skipped ? 'muted' : ''}">
           <span class="activity-icon">${activityIcon(item.kind)}</span>
           <div class="activity-text" ${item.kind === 'note' ? 'style="white-space:pre-wrap"' : ''}>${body}${activityDetail(item)}</div>
           <span class="activity-time">${esc(time)}</span>
@@ -809,19 +864,43 @@
   function resultCard() {
     const phase = phaseOf(state)
     const ok = phase === 'succeeded'
-    const rolled = phase === 'rolled-back'
-    const title = ok ? t('resultOk') : rolled ? t('resultRolled') : t('resultBad')
-    const detail = ok ? t('resultOkDetail') : rolled ? t('resultRolledDetail') : t('resultBadDetail')
+    const kind = state.failureKind || (phase === 'rolled-back' ? 'rolled-back' : 'not-applied')
+    const rollbackFailed = kind === 'rollback-failed'
+    const rolled = !ok && kind === 'rolled-back'
+    const title = ok
+      ? t('resultOk')
+      : rollbackFailed
+        ? t('resultRollbackFailed')
+        : rolled
+          ? t('resultRolled')
+          : t('resultBad')
+    const detail = ok
+      ? t('resultOkDetail')
+      : rollbackFailed
+        ? t('resultRollbackFailedDetail')
+        : rolled
+          ? t('resultRolledDetail')
+          : t('resultBadDetail')
+    const reason =
+      !ok && state.failureDetail
+        ? `<p class="result-detail result-reason"><strong>${esc(t('reason'))}</strong> ${esc(state.failureDetail)}</p>`
+        : ''
     const rows = []
     if (state.modelRef) rows.push([t('modelUsed'), state.modelRef])
-    if (state.backup) {
-      rows.push([t('backupArchive'), state.backup.path])
-      rows.push([t('sha'), state.backup.sha256])
-    }
+    if (state.backup) rows.push([t('backupArchive'), state.backup.path])
     if (state.database) rows.push([t('database'), state.database])
+    const sha = state.backup?.sha256
+      ? `<details class="result-more"><summary>${esc(t('sha'))}</summary><p class="result-detail">${esc(state.backup.sha256)}</p></details>`
+      : ''
     const actions = []
+    if (ok) actions.push(`<button class="button small" id="launchButton">${esc(t('launchApp'))}</button>`)
+    if (ok) actions.push(`<button class="button secondary small" id="finishButton">${esc(t('finish'))}</button>`)
     if (state.reportPath)
-      actions.push(`<button class="button secondary small" id="reportButton">${esc(t('report'))}</button>`)
+      actions.push(`<button class="button ${ok ? 'ghost' : 'secondary'} small" id="reportButton">${esc(t('report'))}</button>`)
+    if (state.backup)
+      actions.push(`<button class="button ghost small" data-reveal="backup">${esc(t('openBackup'))}</button>`)
+    if (state.userData)
+      actions.push(`<button class="button ghost small" data-reveal="data">${esc(t('openData'))}</button>`)
     if (state.canRollback)
       actions.push(`<button class="button danger small" id="rollbackButton">${esc(t('rollback'))}</button>`)
     if (state.canCleanup)
@@ -832,6 +911,7 @@
         <div>
           <h2 class="result-title">${esc(title)}</h2>
           <p class="result-detail">${esc(detail)}</p>
+          ${reason}
           ${
             state.summary
               ? `<details class="result-more"><summary>${esc(t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
@@ -840,6 +920,7 @@
         </div>
       </div>
       <dl class="kv">${rows.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+      ${sha}
       <div class="inline-actions">${actions.join('')}</div>
     </section>`
   }
@@ -913,6 +994,50 @@
           busyAction = ''
           render()
         }
+      })
+    }
+
+    document.querySelectorAll('[data-reveal]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        try {
+          await api('/api/reveal', { method: 'POST', body: JSON.stringify({ target: button.dataset.reveal }) })
+        } catch (error) {
+          toast(error.message)
+        }
+      })
+    })
+
+    const retryDiagnosis = el('retryDiagnosis')
+    if (retryDiagnosis) {
+      retryDiagnosis.addEventListener('click', async () => {
+        busyAction = 'prepare'
+        render()
+        try {
+          await api('/api/prepare', { method: 'POST', body: JSON.stringify({ force: true }) })
+        } catch (error) {
+          toast(error.message)
+        } finally {
+          busyAction = ''
+          render()
+        }
+      })
+    }
+
+    const launchButton = el('launchButton')
+    if (launchButton) {
+      launchButton.addEventListener('click', async () => {
+        try {
+          await api('/api/launch', { method: 'POST', body: '{}' })
+        } catch (error) {
+          toast(`${t('launchFailed')}: ${error.message}`)
+        }
+      })
+    }
+
+    const finishButton = el('finishButton')
+    if (finishButton) {
+      finishButton.addEventListener('click', () => {
+        void quitService()
       })
     }
 

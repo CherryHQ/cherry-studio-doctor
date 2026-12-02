@@ -853,6 +853,14 @@ button:disabled {
   color: var(--error);
 }
 
+.activity-item.muted .activity-icon {
+  color: var(--tertiary);
+}
+
+.activity-item.muted .activity-text {
+  color: var(--muted);
+}
+
 .activity-item.tool .activity-icon {
   color: var(--info);
 }
@@ -951,6 +959,15 @@ button:disabled {
   color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.result-reason {
+  margin-top: 8px;
+}
+
+.result-reason strong {
+  color: var(--foreground);
+  font-weight: 600;
 }
 
 .result-more {
