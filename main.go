@@ -33,6 +33,7 @@ type options struct {
 	verifySeconds int
 	bootSeconds   int
 	parentPID     int
+	reason        string
 	skipBootCheck bool
 	skipRelaunch  bool
 	keepBackup    bool
@@ -86,7 +87,7 @@ func run(args []string) error {
 	}
 
 	if opts.parentPID > 0 {
-		waitForParent(opts.parentPID, 10*time.Minute)
+		fmt.Printf("Waiting for process %d before reading data.\n", opts.parentPID)
 	}
 
 	current, err := session.New(session.Config{
@@ -103,6 +104,8 @@ func run(args []string) error {
 		KeepBackup:    opts.keepBackup,
 		VerifySeconds: opts.verifySeconds,
 		Headless:      opts.headless,
+		ParentPID:     opts.parentPID,
+		LaunchReason:  opts.reason,
 
 		BootCheckSeconds: opts.bootSeconds,
 		SkipBootCheck:    opts.skipBootCheck,
@@ -141,13 +144,14 @@ func parse(args []string) (options, error) {
 	set.IntVar(&opts.verifySeconds, "verify-seconds", 20, "seconds to observe the relaunched app; 0 skips verification")
 	set.IntVar(&opts.bootSeconds, "boot-check-seconds", 12, "startup probe window for a closed app; 0 disables the check")
 	set.IntVar(&opts.parentPID, "parent-pid", 0, "wait for this process to exit before touching the database")
+	set.StringVar(&opts.reason, "reason", "", "startup failure reported by Cherry Studio, shown on the first screen")
 	set.BoolVar(&opts.skipBootCheck, "skip-boot-check", false, "skip the startup probe (launched from a startup failure)")
 	set.BoolVar(&opts.skipRelaunch, "skip-relaunch", false, "do not relaunch Cherry Studio during verification")
 	set.BoolVar(&opts.keepBackup, "keep-backup", false, "keep the backup archive after cleanup")
 	set.BoolVar(&opts.open, "open", true, "open the repair UI in a browser (default)")
 	set.BoolVar(&opts.noOpen, "no-open", false, "do not open a browser")
 	set.BoolVar(&opts.headless, "headless", false, "run without the HTTP UI (requires --accept-risk)")
-	set.StringVar(&opts.acceptRisk, "accept-risk", "", `exact confirmation phrase: "我已知晓" or "I understand"`)
+	set.StringVar(&opts.acceptRisk, "accept-risk", "", `exact confirmation phrase: "修复" or "repair"`)
 	set.BoolVar(&opts.json, "json", false, "print the final state as JSON")
 	set.BoolVar(&opts.help, "help", false, "show help")
 	if err := set.Parse(args); err != nil {
@@ -192,7 +196,9 @@ func serve(current *session.Session, opts options) error {
 }
 
 func runHeadless(current *session.Session, opts options) error {
-	if opts.acceptRisk != "我已知晓" && opts.acceptRisk != "I understand" {
+	switch opts.acceptRisk {
+	case "修复", "repair", "我已知晓", "I understand":
+	default:
 		return fmt.Errorf("headless mode requires --accept-risk with the exact phrase from the UI")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
@@ -264,16 +270,6 @@ func printSnapshot(snapshot session.Snapshot, asJSON bool) {
 	}
 	if snapshot.Error != "" {
 		fmt.Printf("Error: %s\n", snapshot.Error)
-	}
-}
-
-func waitForParent(pid int, limit time.Duration) {
-	deadline := time.Now().Add(limit)
-	for time.Now().Before(deadline) {
-		if !parentAlive(pid) {
-			return
-		}
-		time.Sleep(400 * time.Millisecond)
 	}
 }
 
@@ -383,13 +379,14 @@ Flags:
   --verify-seconds <n>    Observe the relaunched app (default 20, 0 skips)
   --boot-check-seconds <n>  Startup probe window for a closed app (default 12, 0 disables)
   --parent-pid <pid>      Wait for this process to exit before opening the database
+  --reason <text>         Startup failure to show on the first screen
   --skip-boot-check       Skip the startup probe (launched from a startup failure)
   --skip-relaunch         Do not relaunch the app during verification
   --keep-backup           Keep the backup after cleanup
   --open                  Open the UI in a browser (default)
   --no-open               Do not open a browser
   --headless              Run without the UI (requires --accept-risk)
-  --accept-risk <phrase>  "我已知晓" or "I understand"
+  --accept-risk <phrase>  "修复" or "repair"
   --json                  Print the final state as JSON in run mode
 `, version)
 }

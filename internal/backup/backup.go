@@ -86,7 +86,11 @@ func Create(options Options) (*model.BackupResult, error) {
 	if err := verify(archivePath, options.BackupDir, stamp, dbDigest); err != nil {
 		return nil, err
 	}
-	return &model.BackupResult{Path: archivePath, SHA256: digests.SHA256, Mode: options.Mode, CreatedAt: model.Now()}, nil
+	var size int64
+	if info, err := os.Stat(archivePath); err == nil {
+		size = info.Size()
+	}
+	return &model.BackupResult{Path: archivePath, SHA256: digests.SHA256, Size: size, Mode: options.Mode, CreatedAt: model.Now()}, nil
 }
 
 func vacuumInto(dbPath, target string) error {

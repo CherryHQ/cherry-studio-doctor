@@ -101,6 +101,7 @@ func ParseBackupMode(value string) (BackupMode, bool) {
 type BackupResult struct {
 	Path      string     `json:"path"`
 	SHA256    string     `json:"sha256"`
+	Size      int64      `json:"size,omitempty"`
 	Mode      BackupMode `json:"mode"`
 	CreatedAt string     `json:"createdAt"`
 }

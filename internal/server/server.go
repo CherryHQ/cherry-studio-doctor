@@ -60,6 +60,7 @@ func (s *Server) Start() (string, error) {
 	mux.HandleFunc("/api/model", s.protect(s.handleModel))
 	mux.HandleFunc("/api/mode", s.protect(s.handleMode))
 	mux.HandleFunc("/api/start", s.protect(s.handleStart))
+	mux.HandleFunc("/api/cancel", s.protect(s.handleCancel))
 	mux.HandleFunc("/api/rollback", s.protect(s.handleRollback))
 	mux.HandleFunc("/api/cleanup", s.protect(s.handleCleanup))
 	mux.HandleFunc("/api/report", s.protect(s.handleReport))
@@ -302,6 +303,18 @@ func (s *Server) handleStart(writer http.ResponseWriter, request *http.Request) 
 		defer cancel()
 		_ = s.session.Start(ctx, body)
 	}()
+	writeJSON(writer, map[string]any{"ok": true})
+}
+
+func (s *Server) handleCancel(writer http.ResponseWriter, request *http.Request) {
+	if request.Method != http.MethodPost {
+		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.session.Cancel(); err != nil {
+		writeError(writer, err, http.StatusConflict)
+		return
+	}
 	writeJSON(writer, map[string]any{"ok": true})
 }
 

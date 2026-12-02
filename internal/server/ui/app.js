@@ -8,19 +8,22 @@
       menu: '菜单',
       quit: '关闭 Doctor 服务',
       quitConfirm: '关闭后此页面将无法继续使用。确定关闭？',
-      steps: { diagnose: '诊断', model: '模型', confirm: '确认', backup: '备份', repair: '修复', verify: '验证' },
+      steps: { diagnose: '诊断', model: '模型', confirm: '确认', repair: '修复', verify: '验证' },
       startTitle: '修复 Cherry Studio 启动失败',
       startBody:
         'Doctor 会在本机检查数据库、日志与启动配置，并调用你已配置的模型给出最小修复。所有操作可撤销，修复前会先创建备份。',
       start: '开始诊断',
       startNote:
         'Doctor 在本机运行，API Key 不会离开这台电脑，也不会写入报告；诊断时会把日志片段和数据库查询结果发送给你选择的模型服务商。',
+      launchReason: 'Cherry Studio 启动时报告的问题：',
       healthyTitle: 'Cherry Studio 可以正常启动',
       healthyDesc: '启动检查已通过，没有发现需要修复的启动问题。',
       healthyContinue: '仍然检查并修复',
       findingsTitle: '诊断结果',
       findingsDesc: '以下问题来自数据库、恢复日志与近期错误日志的只读检查。',
       noFindings: '没有发现明显问题。',
+      findingsProblems: '发现的问题',
+      findingsPassed: '已通过的检查（{count}）',
       modelTitle: '修复模型',
       modelDesc:
         'Doctor 会加载每个已启用服务商的模型列表，按规则排序并验证工具调用能力，自动选择第一个可用的模型；你也可以手动切换到其他模型。',
@@ -38,7 +41,12 @@
         'Doctor 需要调用一个你已配置的模型来生成修复方案。请先在 Cherry Studio 中添加模型与 API Key，再回到这里重新诊断；如果 Cherry Studio 打不开，可以先打开数据目录检查配置。',
       retryDiagnosis: '重新诊断',
       backupTitle: '备份范围',
-      backupDesc: '选择修复前要保留的数据范围。',
+      backupDesc: '选择修复前要保留的数据范围。确认后开始修复时，第一步就是创建备份。',
+      backupDest: '备份位置',
+      backupSize: '备份大小',
+      backupTime: '创建时间',
+      backedUp: '已备份',
+      backupWillCreate: '开始修复后会先在这里创建备份：',
       modeFull: '完整备份',
       modeFullDesc: '数据、运行时、最近日志与启动配置',
       modeDb: '标准备份',
@@ -54,7 +62,11 @@
       prevStep: '上一步',
       nextStep: '下一步',
       progressTitle: '正在修复',
-      progressDesc: '修复过程会自动校验并保护数据，失败时会自动恢复，你只需要等待结果。',
+      progressDesc: '修复过程会自动校验并保护数据，失败时会自动恢复；你也可以随时取消。',
+      progressStage: '阶段 {index}/{total}',
+      progressElapsed: '已用 {time}',
+      cancelRepair: '取消修复',
+      cancelConfirm: '停止修复？如果已经写入改动，Doctor 会先回滚到修复前的备份。',
       activityEmpty: '等待开始…',
       resultOk: '修复成功',
       resultOkDetail: 'Cherry Studio 已重新启动并通过验证，修复结果已写入数据库，现在可以正常使用。',
@@ -65,6 +77,8 @@
       resultRollbackFailed: '回滚没有完成',
       resultRollbackFailedDetail:
         '自动回滚失败，当前数据可能仍处于被修改的状态。请先下载报告并打开数据目录，在确认数据恢复前不要继续使用 Cherry Studio。',
+      resultCancelled: '修复已取消',
+      resultCancelledDetail: '已按你的要求停止，没有写入任何数据。',
       reason: '原因',
       summary: '模型结论',
       details: '技术详情',
@@ -103,8 +117,7 @@
       rollback: '回滚到备份',
       rollbackConfirm: '将用修复前的备份覆盖当前数据库，并隔离当前文件。继续？',
       cleanup: '清理文件',
-      cleanupKeep: '保留备份文件',
-      cleanupConfirm: '清理沙箱与临时文件？',
+      cleanupConfirm: '清理沙箱与临时文件？备份会保留。',
       cleanupDone: '清理完成',
       database: '数据库',
       backupArchive: '备份文件',
@@ -132,6 +145,7 @@
       },
       phases: {
         init: '等待开始',
+        waiting: '等待 Cherry Studio 退出',
         diagnosing: '正在诊断',
         validating: '正在验证模型',
         ready: '可以开始修复',
@@ -155,7 +169,6 @@
         diagnose: 'Diagnose',
         model: 'Model',
         confirm: 'Confirm',
-        backup: 'Backup',
         repair: 'Repair',
         verify: 'Verify'
       },
@@ -165,12 +178,15 @@
       start: 'Start diagnosis',
       startNote:
         'Doctor runs locally. API keys never leave this machine and are never written to the report; log excerpts and database query results go to the model provider you choose.',
+      launchReason: 'Cherry Studio reported this startup problem:',
       healthyTitle: 'Cherry Studio starts normally',
       healthyDesc: 'The startup check passed and found no startup problem to repair.',
       healthyContinue: 'Check and repair anyway',
       findingsTitle: 'Findings',
       findingsDesc: 'Read-only checks against the database, restore journal, and recent error logs.',
       noFindings: 'No obvious problems were found.',
+      findingsProblems: 'Problems found',
+      findingsPassed: 'Checks passed ({count})',
       modelTitle: 'Repair model',
       modelDesc:
         "Doctor loads each enabled provider's model list, ranks them, validates tool calling, and picks the first working model automatically. You can still switch manually.",
@@ -188,7 +204,12 @@
         'Doctor needs one of your configured models to draft a fix. Add a model and API key in Cherry Studio, then diagnose again. If Cherry Studio cannot start, open the data folder to check the configuration first.',
       retryDiagnosis: 'Diagnose again',
       backupTitle: 'Backup scope',
-      backupDesc: 'Choose how much data to preserve before the repair.',
+      backupDesc: 'Choose how much data to preserve. Starting the repair creates the backup first.',
+      backupDest: 'Backup location',
+      backupSize: 'Backup size',
+      backupTime: 'Created',
+      backedUp: 'Backed up',
+      backupWillCreate: 'The backup is created here as soon as the repair starts:',
       modeFull: 'Full backup',
       modeFullDesc: 'Data, runtime, recent logs, and boot configuration',
       modeDb: 'Standard backup',
@@ -206,7 +227,11 @@
       nextStep: 'Next',
       progressTitle: 'Repair in progress',
       progressDesc:
-        'Doctor validates every change and restores the backup automatically if anything fails, so you can just wait for the result.',
+        'Doctor validates every change and restores the backup automatically if anything fails. You can cancel at any time.',
+      progressStage: 'Step {index}/{total}',
+      progressElapsed: 'Elapsed {time}',
+      cancelRepair: 'Cancel repair',
+      cancelConfirm: 'Stop the repair? If a change was already written, Doctor rolls back to the backup first.',
       activityEmpty: 'Waiting to start…',
       resultOk: 'Repair succeeded',
       resultOkDetail:
@@ -220,6 +245,8 @@
       resultRollbackFailed: 'Rollback did not finish',
       resultRollbackFailedDetail:
         'Automatic rollback failed, so the current data may still contain a partial change. Download the report and open the data folder; do not keep using Cherry Studio until you confirm the data is restored.',
+      resultCancelled: 'Repair cancelled',
+      resultCancelledDetail: 'Stopped as you asked; nothing was written to the database.',
       reason: 'Reason',
       summary: 'Model summary',
       details: 'Technical details',
@@ -259,8 +286,7 @@
       rollbackConfirm:
         'Overwrite the current database with the pre-repair backup and quarantine the current files. Continue?',
       cleanup: 'Clean up files',
-      cleanupKeep: 'Keep the backup archive',
-      cleanupConfirm: 'Remove the sandbox and temporary files?',
+      cleanupConfirm: 'Remove the sandbox and temporary files? The backup is kept.',
       cleanupDone: 'Cleanup complete',
       database: 'Database',
       backupArchive: 'Backup archive',
@@ -288,6 +314,7 @@
       },
       phases: {
         init: 'Waiting to start',
+        waiting: 'Waiting for Cherry Studio to exit',
         diagnosing: 'Diagnosing',
         validating: 'Validating models',
         ready: 'Ready to repair',
@@ -416,7 +443,7 @@
   }
 
   function phrase() {
-    return locale === 'zh' ? '我已知晓' : 'I understand'
+    return locale === 'zh' ? '修复' : 'repair'
   }
 
   function phaseOf(snapshot) {
@@ -426,6 +453,7 @@
   function stepForPhase(phase) {
     switch (phase) {
       case 'init':
+      case 'waiting':
       case 'diagnosing':
       case 'validating':
       case 'ready':
@@ -433,7 +461,6 @@
         // Model checks run with the diagnosis; the user advances on request.
         return 'diagnose'
       case 'backing-up':
-        return 'backup'
       case 'repairing':
         return 'repair'
       case 'verifying':
@@ -451,7 +478,7 @@
   }
 
   function isBusy(snapshot) {
-    return ['diagnosing', 'validating', 'backing-up', 'repairing', 'verifying'].includes(phaseOf(snapshot))
+    return ['waiting', 'diagnosing', 'validating', 'backing-up', 'repairing', 'verifying'].includes(phaseOf(snapshot))
   }
 
   function selectedLabel(snapshot) {
@@ -509,13 +536,14 @@
           blocks.push(activityCard())
         }
         break
-      case 'backup':
       case 'repair':
         blocks.push(activityCard())
         break
       case 'verify':
         blocks.push(
-          ['succeeded', 'failed', 'rolled-back'].includes(phase) && state.backup ? resultCard() : activityCard()
+          ['succeeded', 'failed', 'rolled-back'].includes(phase) && (state.backup || state.failureKind)
+            ? resultCard()
+            : activityCard()
         )
         break
     }
@@ -547,11 +575,18 @@
     applyLocale()
   }
 
+  function launchNote() {
+    return state.launchReason
+      ? `<div class="hero-note">${ICONS.info}<span>${esc(t('launchReason'))} ${esc(state.launchReason)}</span></div>`
+      : ''
+  }
+
   function hero() {
     return `<section class="card hero">
       <div class="hero-icon"><img src="/logo.png" alt="" /></div>
       <h1>${esc(t('startTitle'))}</h1>
       <p>${esc(t('startBody'))}</p>
+      ${launchNote()}
       <div class="actions">
         <button class="button" id="prepareButton" ${busyAction === 'prepare' ? 'disabled' : ''}>
           ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}
@@ -580,10 +615,7 @@
   }
 
   function visibleSteps(snapshot) {
-    const started =
-      ['backing-up', 'repairing', 'verifying', 'succeeded', 'failed', 'rolled-back'].includes(phaseOf(snapshot)) ||
-      Boolean(snapshot.backup)
-    return (snapshot.steps || []).filter((step) => started || !['repair', 'verify'].includes(step.id))
+    return snapshot.steps || []
   }
 
   function reachedSteps() {
@@ -623,19 +655,26 @@
     return categories[finding.category] || finding.category
   }
 
+  function findingItem(finding) {
+    const icon = finding.severity === 'error' ? ICONS.x : finding.severity === 'warning' ? ICONS.alert : ICONS.info
+    return `<div class="finding ${esc(finding.severity)}">
+      <span class="finding-icon">${icon}</span>
+      <div class="finding-body">
+        <div class="finding-title">${esc(findingTitle(finding))}</div>
+        <div class="finding-detail">${esc(finding.summary)}${finding.evidence ? ` · ${esc(finding.evidence)}` : ''}</div>
+      </div>
+    </div>`
+  }
+
   function findingsCard() {
-    const items = state.findings
-      .map((finding) => {
-        const icon = finding.severity === 'error' ? ICONS.x : finding.severity === 'warning' ? ICONS.alert : ICONS.info
-        return `<div class="finding ${esc(finding.severity)}">
-          <span class="finding-icon">${icon}</span>
-          <div class="finding-body">
-            <div class="finding-title">${esc(findingTitle(finding))}</div>
-            <div class="finding-detail">${esc(finding.summary)}${finding.evidence ? ` · ${esc(finding.evidence)}` : ''}</div>
-          </div>
-        </div>`
-      })
-      .join('')
+    const all = state.findings || []
+    const problems = all.filter((finding) => finding.severity !== 'info')
+    const passed = all.filter((finding) => finding.severity === 'info')
+    const passedBlock = passed.length
+      ? `<details class="result-more"><summary>${esc(t('findingsPassed').replace('{count}', String(passed.length)))}</summary>
+          <div class="findings">${passed.map(findingItem).join('')}</div>
+        </details>`
+      : ''
     const busy = isBusy(state)
     const latest = (state.activity || []).at(-1)
     const progress =
@@ -645,10 +684,13 @@
     return `<section class="card">
       <div class="card-head">
         <div><h2 class="card-title">${esc(t('findingsTitle'))}</h2><p class="card-desc">${esc(t('findingsDesc'))}</p></div>
-        <span class="badge ${state.findings.some((f) => f.severity === 'error') ? 'fail' : 'ok'}">${esc(t('phases')[phaseOf(state)] || '')}</span>
+        <span class="badge ${all.some((f) => f.severity === 'error') ? 'fail' : 'ok'}">${esc(t('phases')[phaseOf(state)] || '')}</span>
       </div>
       ${progress}
-      <div class="findings">${items || `<div class="empty">${esc(t('noFindings'))}</div>`}</div>
+      ${launchNote()}
+      ${problems.length ? `<div class="section-label">${esc(t('findingsProblems'))}</div>` : ''}
+      <div class="findings">${problems.map(findingItem).join('') || `<div class="empty">${esc(t('noFindings'))}</div>`}</div>
+      ${passedBlock}
     </section>`
   }
 
@@ -743,11 +785,15 @@
         </button>`
       )
       .join('')
+    const destination = state.sessionDir
+      ? `<p class="hint">${esc(t('backupWillCreate'))} <span class="mono">${esc(state.sessionDir)}/backup</span></p>`
+      : ''
     return `<section class="card">
       <div class="card-head">
         <div><h2 class="card-title">${esc(t('backupTitle'))}</h2><p class="card-desc">${esc(t('backupDesc'))}</p></div>
       </div>
       <div class="mode-grid">${modes}</div>
+      ${destination}
     </section>`
   }
 
@@ -820,7 +866,7 @@
   function activityForView() {
     const items = state.activity || []
     const view = activeView()
-    if (!['backup', 'repair', 'verify'].includes(view)) return items.slice(-160)
+    if (!['repair', 'verify'].includes(view)) return items.slice(-160)
     // Anchor at the latest repair attempt so the list does not jump from the
     // full diagnosis history to repair-only entries when the phase advances.
     const start = items.findLastIndex(
@@ -829,13 +875,40 @@
     return items.slice(start > 0 ? start : 0).slice(-160)
   }
 
+  function formatBytes(value) {
+    if (!value) return ''
+    const units = ['B', 'KB', 'MB', 'GB']
+    let size = value
+    let index = 0
+    while (size >= 1024 && index < units.length - 1) {
+      size /= 1024
+      index += 1
+    }
+    const rounded = index === 0 || size >= 10 ? Math.round(size) : size.toFixed(1)
+    return `${rounded} ${units[index]}`
+  }
+
+  function elapsedText() {
+    if (!state.startedAt) return ''
+    const seconds = Math.max(0, Math.floor((Date.now() - new Date(state.startedAt).getTime()) / 1000))
+    const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+    return t('progressElapsed').replace('{time}', time)
+  }
+
+  function stageText() {
+    const steps = state.steps || []
+    const index = steps.findIndex((step) => step.status === 'active')
+    if (index < 0) return ''
+    return t('progressStage').replace('{index}', String(index + 1)).replace('{total}', String(steps.length))
+  }
+
   function activityCard() {
     const items = activityForView()
       .map((item) => {
         const text = activityLabel(item)
-        const long = (item.kind === 'note' || item.kind === 'result') && text.length > 360
+        const long = (item.kind === 'note' || item.kind === 'result') && text.length > 220
         const body = long
-          ? `<details><summary>${esc(text.slice(0, 180))}…</summary><div>${esc(text)}</div></details>`
+          ? `<details><summary>${esc(text.slice(0, 140))}…</summary><div>${esc(text)}</div></details>`
           : esc(text)
         const time = item.ts ? new Date(item.ts).toLocaleTimeString() : ''
         // A failed read-only probe is routine (the agent retries), so keep it
@@ -852,11 +925,30 @@
     const diagnosing = ['diagnose', 'model', 'confirm'].includes(activeView())
     const title = diagnosing ? t('activityTitle') : t('progressTitle')
     const desc = diagnosing ? t('activityDesc') : t('progressDesc')
+    const phase = phaseOf(state)
+    const cancelable = ['backing-up', 'repairing', 'verifying'].includes(phase)
+    const busy = isBusy(state)
+    const latest = (state.activity || []).at(-1)
+    const progress =
+      busy && latest?.summary
+        ? `<div class="progress-line" role="status"><span class="spinner"></span><span>${esc(latest.summary)}</span>
+            <span class="progress-meta">${esc(stageText())} <span data-elapsed>${esc(elapsedText())}</span></span></div>`
+        : ''
+    const backupChip = state.backup
+      ? `<span class="badge ok" title="${esc(state.backup.path)}">${esc(t('backedUp'))}${
+          state.backup.size ? ` · ${esc(formatBytes(state.backup.size))}` : ''
+        }</span>`
+      : ''
     return `<section class="card">
       <div class="card-head">
-        <div><h2 class="card-title">${esc(title)}</h2><p class="card-desc">${esc(t('phases')[phaseOf(state)] || '')} · ${esc(desc)}</p></div>
-        ${isBusy(state) ? '<span class="spinner"></span>' : ''}
+        <div><h2 class="card-title">${esc(title)}</h2><p class="card-desc">${esc(t('phases')[phase] || '')} · ${esc(desc)}</p></div>
+        <div class="card-actions">
+          ${backupChip}
+          ${busy && !cancelable ? '<span class="spinner"></span>' : ''}
+          ${cancelable ? `<button class="button ghost small" id="cancelButton">${esc(t('cancelRepair'))}</button>` : ''}
+        </div>
       </div>
+      ${progress}
       <div class="activity" id="activity">${items || `<div class="empty">${esc(t('activityEmpty'))}</div>`}</div>
     </section>`
   }
@@ -867,20 +959,25 @@
     const kind = state.failureKind || (phase === 'rolled-back' ? 'rolled-back' : 'not-applied')
     const rollbackFailed = kind === 'rollback-failed'
     const rolled = !ok && kind === 'rolled-back'
+    const cancelled = !ok && kind === 'cancelled'
     const title = ok
       ? t('resultOk')
       : rollbackFailed
         ? t('resultRollbackFailed')
         : rolled
           ? t('resultRolled')
-          : t('resultBad')
+          : cancelled
+            ? t('resultCancelled')
+            : t('resultBad')
     const detail = ok
       ? t('resultOkDetail')
       : rollbackFailed
         ? t('resultRollbackFailedDetail')
         : rolled
           ? t('resultRolledDetail')
-          : t('resultBadDetail')
+          : cancelled
+            ? t('resultCancelledDetail')
+            : t('resultBadDetail')
     const reason =
       !ok && state.failureDetail
         ? `<p class="result-detail result-reason"><strong>${esc(t('reason'))}</strong> ${esc(state.failureDetail)}</p>`
@@ -888,6 +985,9 @@
     const rows = []
     if (state.modelRef) rows.push([t('modelUsed'), state.modelRef])
     if (state.backup) rows.push([t('backupArchive'), state.backup.path])
+    if (state.backup?.size) rows.push([t('backupSize'), formatBytes(state.backup.size)])
+    if (state.backup?.createdAt)
+      rows.push([t('backupTime'), new Date(state.backup.createdAt).toLocaleString()])
     if (state.database) rows.push([t('database'), state.database])
     const sha = state.backup?.sha256
       ? `<details class="result-more"><summary>${esc(t('sha'))}</summary><p class="result-detail">${esc(state.backup.sha256)}</p></details>`
@@ -906,8 +1006,8 @@
     if (state.canCleanup)
       actions.push(`<button class="button ghost small" id="cleanupButton">${esc(t('cleanup'))}</button>`)
     return `<section class="card">
-      <div class="result-banner ${ok ? 'ok' : 'bad'}">
-        <span class="result-icon">${ok ? ICONS.check : rolled ? ICONS.archive : ICONS.x}</span>
+      <div class="result-banner ${ok ? 'ok' : cancelled ? 'warn' : 'bad'}">
+        <span class="result-icon">${ok ? ICONS.check : rolled || cancelled ? ICONS.archive : ICONS.x}</span>
         <div>
           <h2 class="result-title">${esc(title)}</h2>
           <p class="result-detail">${esc(detail)}</p>
@@ -1166,11 +1266,24 @@
     if (cleanupButton) {
       cleanupButton.addEventListener('click', async () => {
         if (!confirm(t('cleanupConfirm'))) return
-        const keepBackup = confirm(t('cleanupKeep'))
         try {
-          await api('/api/cleanup', { method: 'POST', body: JSON.stringify({ keepBackup }) })
+          await api('/api/cleanup', { method: 'POST', body: JSON.stringify({ keepBackup: true }) })
           toast(t('cleanupDone'))
         } catch (error) {
+          toast(error.message)
+        }
+      })
+    }
+
+    const cancelButton = el('cancelButton')
+    if (cancelButton) {
+      cancelButton.addEventListener('click', async () => {
+        if (!confirm(t('cancelConfirm'))) return
+        cancelButton.disabled = true
+        try {
+          await api('/api/cancel', { method: 'POST', body: '{}' })
+        } catch (error) {
+          cancelButton.disabled = false
           toast(error.message)
         }
       })
@@ -1260,6 +1373,12 @@
     }
     connect()
   }
+
+  setInterval(() => {
+    document.querySelectorAll('[data-elapsed]').forEach((node) => {
+      node.textContent = elapsedText()
+    })
+  }, 1000)
 
   document.querySelectorAll('[data-locale]').forEach((node) => {
     node.addEventListener('click', () => {

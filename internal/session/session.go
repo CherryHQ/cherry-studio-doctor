@@ -18,6 +18,7 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/preflight"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/proc"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/providers"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/redact"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/report"
@@ -30,6 +31,7 @@ type Phase string
 
 const (
 	PhaseInit       Phase = "init"
+	PhaseWaiting    Phase = "waiting"
 	PhaseDiagnose   Phase = "diagnosing"
 	PhaseValidating Phase = "validating"
 	PhaseReady      Phase = "ready"
@@ -57,6 +59,13 @@ type Config struct {
 	VerifySeconds int
 	Headless      bool
 	AutoOpen      bool
+
+	// ParentPID is the Cherry Studio process that launched Doctor. Prepare waits
+	// for it to exit before opening the database.
+	ParentPID int
+	// LaunchReason is the startup failure reported by Cherry Studio, shown on
+	// the first screen so the user knows why Doctor opened.
+	LaunchReason string
 
 	// BootCheckSeconds is the standalone startup probe window; zero disables it.
 	BootCheckSeconds int
@@ -124,6 +133,8 @@ type Snapshot struct {
 	Steps          []StepView          `json:"steps"`
 	ModelRef       string              `json:"modelRef,omitempty"`
 	StartupDetail  string              `json:"startupDetail,omitempty"`
+	LaunchReason   string              `json:"launchReason,omitempty"`
+	StartedAt      string              `json:"startedAt,omitempty"`
 	Error          string              `json:"error,omitempty"`
 	FailureKind    string              `json:"failureKind,omitempty"`
 	FailureDetail  string              `json:"failureDetail,omitempty"`
@@ -153,6 +164,7 @@ type Session struct {
 	lastError     string
 	failureKind   string
 	failureDetail string
+	cancel        context.CancelFunc
 	registry      *providers.Registry
 	defaults      string
 	logsDir       string
@@ -325,6 +337,8 @@ func (s *Session) snapshotLocked() Snapshot {
 		Steps:          s.stepsLocked(),
 		ModelRef:       s.selected,
 		StartupDetail:  s.startup,
+		LaunchReason:   s.cfg.LaunchReason,
+		StartedAt:      s.startedAt,
 		Error:          s.lastError,
 		FailureKind:    s.failureKind,
 		FailureDetail:  s.failureDetail,
@@ -345,16 +359,15 @@ func (s *Session) stepsLocked() []StepView {
 			{ID: "diagnose", Status: "done"},
 			{ID: "model", Status: "pending"},
 			{ID: "confirm", Status: "pending"},
-			{ID: "backup", Status: "pending"},
 			{ID: "repair", Status: "pending"},
 			{ID: "verify", Status: "pending"},
 		}
 	}
 	status := func(step int) string {
 		current := map[Phase]int{
-			PhaseInit: 0, PhaseDiagnose: 0, PhaseValidating: 1, PhaseReady: 2,
-			PhaseBackup: 3, PhaseRepair: 4, PhaseVerify: 5, PhaseSucceeded: 6,
-			PhaseFailed: 5, PhaseRolledBack: 6,
+			PhaseInit: 0, PhaseWaiting: 0, PhaseDiagnose: 0, PhaseValidating: 1, PhaseReady: 2,
+			PhaseBackup: 3, PhaseRepair: 3, PhaseVerify: 4, PhaseSucceeded: 5,
+			PhaseFailed: 4, PhaseRolledBack: 5,
 		}[s.phase]
 		if current > step {
 			return "done"
@@ -364,13 +377,14 @@ func (s *Session) stepsLocked() []StepView {
 		}
 		return "pending"
 	}
+	// Backing up belongs to the confirm step: the user confirms scope, then the
+	// repair step creates the backup before any write.
 	return []StepView{
 		{ID: "diagnose", Status: status(0)},
 		{ID: "model", Status: status(1)},
 		{ID: "confirm", Status: status(2)},
-		{ID: "backup", Status: status(3)},
-		{ID: "repair", Status: status(4)},
-		{ID: "verify", Status: status(5)},
+		{ID: "repair", Status: status(3)},
+		{ID: "verify", Status: status(4)},
 	}
 }
 
@@ -389,6 +403,42 @@ func (s *Session) Unsubscribe(channel chan []byte) {
 	close(channel)
 }
 
+// awaitParent waits for the Cherry Studio process that launched Doctor to exit
+// so the database is not copied while the app still has it open. The repair page
+// is already served at this point; the wait is visible instead of a blank window.
+func (s *Session) awaitParent(ctx context.Context) error {
+	if s.cfg.ParentPID <= 0 {
+		return nil
+	}
+	s.phaseSet(PhaseWaiting)
+	s.addActivity(Activity{
+		Kind:    "step",
+		Summary: s.text("Waiting for Cherry Studio to exit before reading data", "正在等待 Cherry Studio 退出，以便安全读取数据"),
+		OK:      true,
+	})
+	deadline := time.Now().Add(10 * time.Minute)
+	for time.Now().Before(deadline) {
+		if !proc.Alive(s.cfg.ParentPID) {
+			s.addActivity(Activity{Kind: "step", Summary: s.text("Cherry Studio has exited", "Cherry Studio 已退出"), OK: true})
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			s.phaseSet(PhaseFailed)
+			s.markFailed("timeout while waiting for Cherry Studio to exit")
+			s.fail(ctx.Err())
+			return ctx.Err()
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
+	s.addActivity(Activity{
+		Kind:    "log",
+		Summary: s.text("Cherry Studio is still running; continuing with a read-only check", "Cherry Studio 仍在运行，继续只读检查"),
+		OK:      true,
+	})
+	return nil
+}
+
 func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	phase := s.phase
@@ -398,6 +448,9 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	}
 
 	s.clearFailure()
+	if err := s.awaitParent(ctx); err != nil {
+		return err
+	}
 	s.phaseSet(PhaseDiagnose)
 	s.mu.Lock()
 	s.startup = ""
@@ -767,11 +820,13 @@ type StartRequest struct {
 	Risk  string           `json:"risk"`
 }
 
-func (s *Session) riskPhrase() string {
-	if s.cfg.Locale == "zh" {
-		return "我已知晓"
+func (s *Session) validRisk(provided string) bool {
+	// The old phrases stay accepted so existing scripts keep working.
+	switch strings.TrimSpace(provided) {
+	case "修复", "repair", "我已知晓", "I understand":
+		return true
 	}
-	return "I understand"
+	return false
 }
 
 func (s *Session) Start(ctx context.Context, request StartRequest) error {
@@ -802,9 +857,18 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 		return fmt.Errorf("session is not ready (phase %s)", phase)
 	}
 	s.clearFailure()
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.mu.Lock()
+	s.cancel = cancel
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.cancel = nil
+		s.mu.Unlock()
+	}()
 	if !s.cfg.Headless {
-		provided := strings.TrimSpace(request.Risk)
-		if provided != "我已知晓" && provided != "I understand" {
+		if !s.validRisk(request.Risk) {
 			return errors.New("the risk confirmation text does not match")
 		}
 	}
@@ -834,7 +898,7 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	s.mu.Unlock()
 
 	if !validated {
-		attempt := providers.ValidateCandidate(ctx, *candidate, providers.CheckOptions{Timeout: 30 * time.Second})
+		attempt := providers.ValidateCandidate(runCtx, *candidate, providers.CheckOptions{Timeout: 30 * time.Second})
 		s.recordAttempt(attempt)
 		if !attempt.OK {
 			s.phaseSet(PhaseFailed)
@@ -847,6 +911,15 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	s.startedAt = model.Now()
 	s.mu.Unlock()
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Using model ", "正在使用模型 ") + s.selected, OK: true})
+
+	cancelText := s.text("The repair was cancelled.", "修复已取消。")
+	if runCtx.Err() != nil {
+		s.setFailure("cancelled", cancelText)
+		s.markFailed(cancelText)
+		s.phaseSet(PhaseFailed)
+		s.writeReport("failed")
+		return runCtx.Err()
+	}
 
 	s.phaseSet(PhaseBackup)
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Creating a consistent backup", "正在创建数据备份"), OK: true})
@@ -883,6 +956,10 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	success := false
 	var lastErr error
 	for index, active := range append([]model.Candidate{*candidate}, fallbacks...) {
+		if runCtx.Err() != nil {
+			lastErr = errors.New(cancelText)
+			break
+		}
 		if index > 0 {
 			s.addActivity(Activity{Kind: "log", Summary: s.text("Switching to ", "正在切换到模型 ") + active.ProviderID + "::" + active.ModelID, OK: true})
 		}
@@ -929,7 +1006,7 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 				s.mu.Unlock()
 			},
 		})
-		runResult, runErr := runner.Run(ctx)
+		runResult, runErr := runner.Run(runCtx)
 		runner.Close()
 		_ = os.RemoveAll(sandbox)
 		if runErr != nil {
@@ -938,7 +1015,7 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 			s.mu.Lock()
 			applied := s.appliedAt != ""
 			s.mu.Unlock()
-			if applied {
+			if applied || runCtx.Err() != nil {
 				break
 			}
 			continue
@@ -961,10 +1038,20 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 		applied := s.appliedAt != ""
 		s.mu.Unlock()
 		if applied {
-			s.failWithRollback("The repair did not finish cleanly.")
+			detail := "The repair did not finish cleanly."
+			if runCtx.Err() != nil {
+				detail = cancelText
+			}
+			s.failWithRollback(detail)
 			return errors.New("repair failed and was rolled back")
 		}
 		s.phaseSet(PhaseFailed)
+		if runCtx.Err() != nil {
+			s.setFailure("cancelled", cancelText)
+			s.markFailed(cancelText)
+			s.writeReport("failed")
+			return runCtx.Err()
+		}
 		reason := lastErrOr(lastErr, "the repair agent did not produce a verified fix")
 		s.setFailure("not-applied", reason.Error())
 		s.markFailed(reason.Error())
@@ -975,7 +1062,12 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 
 	s.phaseSet(PhaseVerify)
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
-	verifyResult := s.verify(ctx)
+	verifyResult := s.verify(runCtx)
+	if runCtx.Err() != nil {
+		detail := s.text("The repair was cancelled before verification finished.", "修复在验证完成前被取消。")
+		s.failWithRollback(detail)
+		return runCtx.Err()
+	}
 	s.mu.Lock()
 	s.summary = strings.TrimSpace(s.summary)
 	s.mu.Unlock()
@@ -994,6 +1086,26 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	s.phaseSet(PhaseSucceeded)
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Repair verified", "修复已通过验证"), OK: true})
 	s.writeReport("succeeded")
+	return nil
+}
+
+// Cancel stops an in-flight repair. If a change was already applied, the
+// failure path rolls the backup back before reporting the outcome.
+func (s *Session) Cancel() error {
+	s.runMu.Lock()
+	running := s.running
+	s.runMu.Unlock()
+	if !running {
+		return errors.New("no repair is running")
+	}
+	s.mu.Lock()
+	cancel := s.cancel
+	s.mu.Unlock()
+	if cancel == nil {
+		return errors.New("the repair cannot be cancelled yet")
+	}
+	s.addActivity(Activity{Kind: "log", Summary: s.text("Cancelling the repair…", "正在取消修复…"), OK: true})
+	cancel()
 	return nil
 }
 

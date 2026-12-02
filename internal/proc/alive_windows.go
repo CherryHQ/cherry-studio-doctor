@@ -1,13 +1,13 @@
 //go:build windows
 
-package main
+package proc
 
 import (
 	"os"
 	"syscall"
 )
 
-func parentAlive(pid int) bool {
+func Alive(pid int) bool {
 	process, err := os.FindProcess(pid)
 	if err != nil {
 		return false
