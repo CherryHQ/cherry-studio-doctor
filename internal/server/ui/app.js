@@ -428,8 +428,9 @@
     if (!state) return
     const phase = phaseOf(state)
     if (phase !== lastPhase) {
+      // Keep the model step on screen after validation so the user advances manually.
+      viewStep = lastPhase === 'validating' && phase === 'ready' ? 'model' : null
       lastPhase = phase
-      viewStep = null
     }
     const existingRisk = el('riskInput')
     const riskValue = existingRisk ? existingRisk.value : ''
@@ -466,9 +467,15 @@
     }
 
     if (!isBusy(state) && reachedSteps().length > 1) {
+      const startHere = view === 'confirm' && confirmStartable()
+      const action = startHere
+        ? `<button class="button" id="startButton" ${selectedLabel(state) ? '' : 'disabled'}>
+            ${busyAction === 'start' ? '<span class="spinner"></span>' : ''}${esc(t('startRepair'))}
+          </button>`
+        : `<button class="button secondary" id="nextStep" ${stepNeighbor(1) ? '' : 'disabled'}>${esc(t('nextStep'))}</button>`
       blocks.push(`<div class="step-nav">
         <button class="button secondary" id="prevStep" ${stepNeighbor(-1) ? '' : 'disabled'}>${esc(t('prevStep'))}</button>
-        <button class="button secondary" id="nextStep" ${stepNeighbor(1) ? '' : 'disabled'}>${esc(t('nextStep'))}</button>
+        ${action}
       </div>`)
     }
 
@@ -646,9 +653,11 @@
     </section>`
   }
 
+  function confirmStartable() {
+    return !state.backup && ['ready', 'failed', 'rolled-back'].includes(phaseOf(state))
+  }
+
   function riskCard() {
-    const selected = selectedLabel(state)
-    const canStart = Boolean(selected) && !isBusy(state) && phaseOf(state) === 'ready'
     return `<section class="card">
       <div class="card-head">
         <div><h2 class="card-title">${esc(t('riskTitle'))}</h2><p class="card-desc">${esc(t('riskDesc'))}</p></div>
@@ -659,11 +668,6 @@
           <label for="riskInput">${esc(t('riskLabel').replace('{phrase}', phrase()))}</label>
           <input id="riskInput" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(phrase())}" />
           <span class="hint" id="riskHint"></span>
-        </div>
-        <div class="inline-actions">
-          <button class="button" id="startButton" ${canStart ? '' : 'disabled'}>
-            ${busyAction === 'start' ? '<span class="spinner"></span>' : ''}${esc(t('startRepair'))}
-          </button>
         </div>
       </div>
     </section>`

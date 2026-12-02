@@ -1,7 +1,9 @@
 package providers
 
 import (
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
@@ -98,6 +100,11 @@ func RankCandidates(candidates []model.Candidate, defaultModelID string) []model
 		if aPreferred != bPreferred {
 			return aPreferred
 		}
+		if aPreferred {
+			if version := compareDeepSeekVersions(a.ModelID, b.ModelID); version != 0 {
+				return version > 0
+			}
+		}
 		aDefault := isDefault(a, defaultModelID)
 		bDefault := isDefault(b, defaultModelID)
 		if aDefault != bDefault {
@@ -125,6 +132,32 @@ func RankCandidates(candidates []model.Candidate, defaultModelID string) []model
 
 func isPreferredFamily(candidate model.Candidate) bool {
 	return strings.Contains(strings.ToLower(candidate.ProviderID+"::"+candidate.ModelID), "deepseek")
+}
+
+var deepSeekVersionPattern = regexp.MustCompile(`(?i)deepseek-v(\d+)(?:\.(\d+))?`)
+
+func deepSeekVersion(modelID string) (major, minor int, ok bool) {
+	match := deepSeekVersionPattern.FindStringSubmatch(modelID)
+	if match == nil {
+		return 0, 0, false
+	}
+	major, _ = strconv.Atoi(match[1])
+	if match[2] != "" {
+		minor, _ = strconv.Atoi(match[2])
+	}
+	return major, minor, true
+}
+
+func compareDeepSeekVersions(a, b string) int {
+	aMajor, aMinor, aOK := deepSeekVersion(a)
+	bMajor, bMinor, bOK := deepSeekVersion(b)
+	if !aOK || !bOK {
+		return 0
+	}
+	if aMajor != bMajor {
+		return aMajor - bMajor
+	}
+	return aMinor - bMinor
 }
 
 func isDefault(candidate model.Candidate, defaultModelID string) bool {

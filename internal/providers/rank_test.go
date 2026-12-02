@@ -41,6 +41,21 @@ func TestRankCandidatesPrefersDeepSeek(t *testing.T) {
 	}
 }
 
+func TestRankCandidatesPrefersLatestDeepSeekVersion(t *testing.T) {
+	free := 0.0
+	paid := 2.0
+	candidates := []model.Candidate{
+		{ProviderID: "cherryin", ModelID: "agent/deepseek-v3.2(free)", PricePerMillion: &free},
+		{ProviderID: "cherryin", ModelID: "deepseek/deepseek-v4.1-flash", PricePerMillion: &paid},
+		{ProviderID: "cherryin", ModelID: "deepseek/deepseek-v4-pro", PricePerMillion: &paid},
+		{ProviderID: "cherryin", ModelID: "anthropic/claude-fable-5.2"},
+	}
+	ranked := RankCandidates(candidates, "")
+	if ranked[0].ModelID != "deepseek/deepseek-v4.1-flash" {
+		t.Fatalf("latest deepseek should rank first, got %s", ranked[0].ModelID)
+	}
+}
+
 func TestRankCandidatesBreaksPriceTiesStably(t *testing.T) {
 	first := 1.0
 	second := 1.0
