@@ -484,11 +484,14 @@
 
     if (!isBusy(state) && reachedSteps().length > 1) {
       const startHere = view === 'confirm' && confirmStartable()
+      const next = stepNeighbor(1)
       const action = startHere
         ? `<button class="button" id="startButton" ${selectedLabel(state) ? '' : 'disabled'}>
             ${busyAction === 'start' ? '<span class="spinner"></span>' : ''}${esc(t('startRepair'))}
           </button>`
-        : `<button class="button secondary" id="nextStep" ${stepNeighbor(1) ? '' : 'disabled'}>${esc(t('nextStep'))}</button>`
+        : next
+          ? `<button class="button secondary" id="nextStep">${esc(t('nextStep'))}</button>`
+          : `<button class="button quit-service">${esc(t('quit'))}</button>`
       blocks.push(`<div class="step-nav">
         <button class="button secondary" id="prevStep" ${stepNeighbor(-1) ? '' : 'disabled'}>${esc(t('prevStep'))}</button>
         ${action}
@@ -529,7 +532,8 @@
       <p>${esc(t('healthyDesc'))}</p>
       ${detail}
       <div class="actions">
-        <button class="button secondary" id="continueButton" ${busyAction === 'prepare' ? 'disabled' : ''}>
+        <button class="button quit-service">${esc(t('quit'))}</button>
+        <button class="button ghost" id="continueButton" ${busyAction === 'prepare' ? 'disabled' : ''}>
           ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}
           ${esc(t('healthyContinue'))}
         </button>
@@ -831,7 +835,21 @@
     </section>`
   }
 
+  async function quitService() {
+    if (!confirm(t('quitConfirm'))) return
+    try {
+      await api('/api/quit', { method: 'POST', body: '{}' })
+      toast(t('quitDone'))
+      setConnection('offline')
+    } catch (error) {
+      toast(error.message)
+    }
+  }
+
   function bind() {
+    document.querySelectorAll('.quit-service').forEach((button) => {
+      button.addEventListener('click', quitService)
+    })
     document.querySelectorAll('#steps .step.nav').forEach((node) => {
       node.addEventListener('click', () => {
         viewStep = node.dataset.step
@@ -1110,16 +1128,9 @@
     if (event.key === 'Escape') closeMenu()
   })
 
-  el('quitButton').addEventListener('click', async () => {
+  el('quitButton').addEventListener('click', () => {
     closeMenu()
-    if (!confirm(t('quitConfirm'))) return
-    try {
-      await api('/api/quit', { method: 'POST', body: '{}' })
-      toast(t('quitDone'))
-      setConnection('offline')
-    } catch (error) {
-      toast(error.message)
-    }
+    void quitService()
   })
 
   void bootstrap()
