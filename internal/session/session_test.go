@@ -516,6 +516,26 @@ func providerCount(t *testing.T, path string) int {
 	return count
 }
 
+func (e *env) setJournalState(t *testing.T, state string) {
+	t.Helper()
+	data, err := os.ReadFile(e.strandedJournalPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["state"] = state
+	encoded, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.strandedJournalPath(), encoded, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrepareDetectsStrandedRestore(t *testing.T) {
 	e := strandedSessionEnv(t)
 	if err := e.session.Prepare(t.Context(), false); err != nil {
@@ -540,6 +560,21 @@ func TestPrepareDetectsStrandedRestore(t *testing.T) {
 	}
 	if !categories["restore-stranded"] || !categories["restore-journal"] {
 		t.Fatalf("findings = %+v", snapshot.Findings)
+	}
+}
+
+func TestPrepareRecoversTerminalJournalState(t *testing.T) {
+	e := strandedSessionEnv(t)
+	e.setJournalState(t, "failed")
+	if err := e.session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseReady || snapshot.Recovery == nil {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if snapshot.Recovery.JournalState != "failed" {
+		t.Fatalf("recovery = %+v", snapshot.Recovery)
 	}
 }
 

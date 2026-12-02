@@ -115,6 +115,23 @@ func TestInspectStrandedStagedPlan(t *testing.T) {
 	}
 }
 
+func TestInspectStrandedTerminalStates(t *testing.T) {
+	for _, state := range []string{"completed", "failed", "expired"} {
+		t.Run(state, func(t *testing.T) {
+			e := newStrandedEnv(t)
+			e.seedAside(t)
+			e.writeJournal(t, func(doc map[string]any) {
+				doc["state"] = state
+				doc["step"] = "live-aside"
+			})
+			plan := InspectStranded(e.userData, e.livePath)
+			if plan == nil || plan.JournalState != state {
+				t.Fatalf("plan = %+v", plan)
+			}
+		})
+	}
+}
+
 func TestInspectStrandedIgnoresNonFatalShapes(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -148,15 +165,15 @@ func TestInspectStrandedIgnoresNonFatalShapes(t *testing.T) {
 			},
 		},
 		{
-			name: "terminal journal",
-			mutate: func(t *testing.T, e strandedEnv) {
-				e.writeJournal(t, func(doc map[string]any) { doc["state"] = "completed" })
-			},
-		},
-		{
 			name: "unknown journal version",
 			mutate: func(t *testing.T, e strandedEnv) {
 				e.writeJournal(t, func(doc map[string]any) { doc["version"] = 2 })
+			},
+		},
+		{
+			name: "unknown journal state",
+			mutate: func(t *testing.T, e strandedEnv) {
+				e.writeJournal(t, func(doc map[string]any) { doc["state"] = "weird" })
 			},
 		},
 		{

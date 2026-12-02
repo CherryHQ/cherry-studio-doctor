@@ -44,9 +44,20 @@ func JournalPath(userData string) string {
 	return filepath.Join(userData, "Data", "restore-journal.json")
 }
 
+func knownJournalState(state string) bool {
+	switch state {
+	case "staged", "promoting", "completed", "failed", "expired":
+		return true
+	default:
+		return false
+	}
+}
+
 // InspectStranded returns a plan only for the fatal shape the app's own gate
-// refuses to boot on: an active journal, a missing live database, and the
-// previous database still parked aside.
+// refuses to boot on: a valid journal, a missing live database, and the
+// previous database still parked aside. The app's isLiveDbStranded does not
+// filter journal states, so neither does this: a terminal journal whose cleanup
+// failed (e.g. EPERM from a sync client) strands the same data.
 func InspectStranded(userData, livePath string) *StrandedPlan {
 	journalPath := JournalPath(userData)
 	data, err := os.ReadFile(journalPath)
@@ -57,7 +68,7 @@ func InspectStranded(userData, livePath string) *StrandedPlan {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil
 	}
-	if doc.Version != 1 || (doc.State != "staged" && doc.State != "promoting") {
+	if doc.Version != 1 || !knownJournalState(doc.State) {
 		return nil
 	}
 	aside, ok := resolveUnder(userData, doc.DB.Aside)
