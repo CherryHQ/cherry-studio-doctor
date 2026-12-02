@@ -1109,8 +1109,16 @@
       })
   }
 
+  function maximizeAppWindow() {
+    // Chrome app windows honour resizeTo while tabs ignore it.
+    if (!window.matchMedia?.('(display-mode: standalone)').matches) return
+    window.moveTo(0, 0)
+    window.resizeTo(screen.availWidth, screen.availHeight)
+  }
+
   async function bootstrap() {
     applyLocale()
+    maximizeAppWindow()
     if (!token) {
       el('content').innerHTML = `<section class="card"><div class="empty">${esc(t('authFailed'))}</div></section>`
       return
