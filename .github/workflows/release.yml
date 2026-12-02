@@ -147,6 +147,12 @@ jobs:
               [ -e "assets/$base" ] || cp "$file" "assets/$base"
             done
           done
+          for file in assets/cherry-studio-doctor-*; do
+            case "$file" in
+              *.exe) ;;
+              *) chmod +x "$file" ;;
+            esac
+          done
           ls -l assets
       - name: Checksums
         run: |
