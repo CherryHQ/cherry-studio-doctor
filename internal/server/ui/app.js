@@ -768,9 +768,11 @@
   function activityForView() {
     const items = state.activity || []
     const view = activeView()
-    if (view !== 'repair' && view !== 'verify') return items.slice(-160)
-    const start = items.findIndex(
-      (item) => item.kind === 'backup' || (item.kind === 'step' && /Using model|正在使用模型/.test(item.summary || ''))
+    if (!['backup', 'repair', 'verify'].includes(view)) return items.slice(-160)
+    // Anchor at the latest repair attempt so the list does not jump from the
+    // full diagnosis history to repair-only entries when the phase advances.
+    const start = items.findLastIndex(
+      (item) => item.kind === 'step' && /Using model|正在使用模型/.test(item.summary || '')
     )
     return items.slice(start > 0 ? start : 0).slice(-160)
   }
