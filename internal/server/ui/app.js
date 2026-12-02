@@ -564,11 +564,14 @@
     const steps = visibleSteps(state)
     const labels = t('steps')
     const view = activeView()
+    const viewIndex = steps.findIndex((step) => step.id === view)
     const navigable = !isBusy(state)
     el('steps').innerHTML = steps
       .map((step, index) => {
-        const status = step.status || 'pending'
-        const canOpen = navigable && status !== 'pending'
+        // Rail follows the viewed step, so later steps stay unstarted until
+        // the user advances past the earlier results.
+        const status = viewIndex >= 0 && index > viewIndex ? 'pending' : step.status || 'pending'
+        const canOpen = navigable && (step.status || 'pending') !== 'pending'
         return `<li class="step ${status} ${canOpen ? 'nav' : ''} ${view === step.id ? 'viewing' : ''}" data-step="${esc(step.id)}">
           <span class="step-dot">${status === 'done' ? ICONS.check : index + 1}</span>
           <span class="step-label">${esc(labels[step.id] || step.id)}</span>
