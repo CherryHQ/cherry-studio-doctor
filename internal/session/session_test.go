@@ -180,7 +180,7 @@ func insertMigrationSQL() string {
 
 func TestPrepareValidatesTheConfiguredModel(t *testing.T) {
 	e := newEnv(t, nil, testdb.Options{})
-	if err := e.session.Prepare(t.Context()); err != nil {
+	if err := e.session.Prepare(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := e.session.Snapshot()
@@ -206,7 +206,7 @@ func TestPrepareDiscoversExtraProviderModels(t *testing.T) {
 		fake.models = []string{"test-model", "gpt-4.1-mini", "text-embedding-3-small"}
 		fake.failModels = map[string]bool{"test-model": true}
 	})
-	if err := e.session.Prepare(t.Context()); err != nil {
+	if err := e.session.Prepare(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := e.session.Snapshot()
@@ -245,7 +245,7 @@ func TestPrepareDiscoversModelsWhenNoneAreConfigured(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if err := e.session.Prepare(t.Context()); err != nil {
+	if err := e.session.Prepare(t.Context(), false); err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
 	snapshot := e.session.Snapshot()
@@ -267,7 +267,7 @@ func TestPrepareFailsWithoutUsableProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if err := e.session.Prepare(t.Context()); err == nil {
+	if err := e.session.Prepare(t.Context(), false); err == nil {
 		t.Fatal("expected a no-provider error")
 	}
 	snapshot := e.session.Snapshot()
@@ -290,12 +290,40 @@ func TestPrepareReportsMissingDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := session.Prepare(t.Context()); err == nil {
+	if err := session.Prepare(t.Context(), false); err == nil {
 		t.Fatal("expected a missing-database error")
 	}
 	snapshot := session.Snapshot()
 	if snapshot.Phase != PhaseFailed || len(snapshot.Findings) == 0 || snapshot.Findings[0].Category != "database-missing" {
 		t.Fatalf("snapshot = %+v", snapshot)
+	}
+}
+
+func TestStartupCheckSkipsProbeFromFailureDialog(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "launched")
+	script := filepath.Join(t.TempDir(), "launch.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	session, err := New(Config{
+		Platform:         paths.Linux,
+		Home:             t.TempDir(),
+		Env:              map[string]string{},
+		UserData:         t.TempDir(),
+		SessionDir:       filepath.Join(t.TempDir(), "doctor-session"),
+		Executable:       script,
+		Locale:           "en",
+		BootCheckSeconds: 5,
+		SkipBootCheck:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if healthy, _ := session.startupCheck(); healthy {
+		t.Fatal("a launch from the startup failure dialog must not report healthy")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the startup probe launched the app")
 	}
 }
 
@@ -305,7 +333,7 @@ func TestStartRepairsCommitsAndSucceeds(t *testing.T) {
 		{calls: []agentCall{{name: "commit_fix", arguments: `{"summary":"restored migration history"}`}}},
 		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Repaired."}`}}},
 	}, testdb.Options{})
-	if err := e.session.Prepare(t.Context()); err != nil {
+	if err := e.session.Prepare(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.session.Start(t.Context(), StartRequest{}); err != nil {
@@ -336,7 +364,7 @@ func TestRollbackAfterSuccessRestoresTheDatabase(t *testing.T) {
 		{calls: []agentCall{{name: "commit_fix", arguments: `{"summary":"restored migration history"}`}}},
 		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Repaired."}`}}},
 	}, testdb.Options{})
-	if err := e.session.Prepare(t.Context()); err != nil {
+	if err := e.session.Prepare(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.session.Start(t.Context(), StartRequest{}); err != nil {
@@ -364,7 +392,7 @@ func TestRollbackAfterSuccessRestoresTheDatabase(t *testing.T) {
 func TestStartRequiresTheRiskPhrase(t *testing.T) {
 	e := newEnv(t, nil, testdb.Options{})
 	e.session.cfg.Headless = false
-	if err := e.session.Prepare(t.Context()); err != nil {
+	if err := e.session.Prepare(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	err := e.session.Start(t.Context(), StartRequest{Risk: "yes"})
@@ -382,7 +410,7 @@ func TestStartRollsBackWhenTheRepairFailsAfterCommit(t *testing.T) {
 		{calls: []agentCall{{name: "commit_fix", arguments: `{"summary":"attempted fix"}`}}},
 		{status: http.StatusInternalServerError},
 	}, testdb.Options{})
-	if err := e.session.Prepare(t.Context()); err != nil {
+	if err := e.session.Prepare(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.session.Start(t.Context(), StartRequest{}); err == nil {
@@ -409,7 +437,7 @@ func TestStartFailsWithoutACommitAndKeepsTheDatabase(t *testing.T) {
 		{calls: []agentCall{{name: "sqlite_exec", arguments: insertMigrationSQL()}}},
 		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Gave up."}`}}},
 	}, testdb.Options{})
-	if err := e.session.Prepare(t.Context()); err != nil {
+	if err := e.session.Prepare(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.session.Start(t.Context(), StartRequest{}); err == nil {

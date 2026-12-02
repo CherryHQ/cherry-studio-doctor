@@ -33,6 +33,7 @@ const (
 	PhaseDiagnose   Phase = "diagnosing"
 	PhaseValidating Phase = "validating"
 	PhaseReady      Phase = "ready"
+	PhaseHealthy    Phase = "healthy"
 	PhaseBackup     Phase = "backing-up"
 	PhaseRepair     Phase = "repairing"
 	PhaseVerify     Phase = "verifying"
@@ -56,6 +57,12 @@ type Config struct {
 	VerifySeconds int
 	Headless      bool
 	AutoOpen      bool
+
+	// BootCheckSeconds is the standalone startup probe window; zero disables it.
+	BootCheckSeconds int
+	// SkipBootCheck marks a launch from the app's startup-failure screen, where
+	// relaunching the app would only replay the same failure.
+	SkipBootCheck bool
 }
 
 type CandidateView struct {
@@ -116,6 +123,7 @@ type Snapshot struct {
 	AppliedAt      string              `json:"appliedAt,omitempty"`
 	Steps          []StepView          `json:"steps"`
 	ModelRef       string              `json:"modelRef,omitempty"`
+	StartupDetail  string              `json:"startupDetail,omitempty"`
 	Error          string              `json:"error,omitempty"`
 	Version        int                 `json:"version"`
 }
@@ -148,6 +156,7 @@ type Session struct {
 	dbPath      string
 	userData    string
 	dataSource  string
+	startup     string
 	startedAt   string
 	finishedAt  string
 
@@ -294,6 +303,7 @@ func (s *Session) snapshotLocked() Snapshot {
 		AppliedAt:      s.appliedAt,
 		Steps:          s.stepsLocked(),
 		ModelRef:       s.selected,
+		StartupDetail:  s.startup,
 		Error:          s.lastError,
 		Version:        1,
 	}
@@ -307,6 +317,16 @@ func (s *Session) canRollbackLocked() bool {
 }
 
 func (s *Session) stepsLocked() []StepView {
+	if s.phase == PhaseHealthy {
+		return []StepView{
+			{ID: "diagnose", Status: "done"},
+			{ID: "model", Status: "pending"},
+			{ID: "confirm", Status: "pending"},
+			{ID: "backup", Status: "pending"},
+			{ID: "repair", Status: "pending"},
+			{ID: "verify", Status: "pending"},
+		}
+	}
 	status := func(step int) string {
 		current := map[Phase]int{
 			PhaseInit: 0, PhaseDiagnose: 0, PhaseValidating: 1, PhaseReady: 2,
@@ -346,16 +366,18 @@ func (s *Session) Unsubscribe(channel chan []byte) {
 	close(channel)
 }
 
-func (s *Session) Prepare(ctx context.Context) error {
+func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.mu.Lock()
-	if s.phase != PhaseInit && s.phase != PhaseFailed {
-		phase := s.phase
-		s.mu.Unlock()
+	phase := s.phase
+	s.mu.Unlock()
+	if phase != PhaseInit && phase != PhaseFailed && !(phase == PhaseHealthy && force) {
 		return fmt.Errorf("session is in phase %s", phase)
 	}
-	s.mu.Unlock()
 
 	s.phaseSet(PhaseDiagnose)
+	s.mu.Lock()
+	s.startup = ""
+	s.mu.Unlock()
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Locating Cherry Studio data", "正在定位 Cherry Studio 数据"), OK: true})
 
 	resolved := paths.Locate(s.cfg.Platform, s.cfg.Home, s.cfg.Env, s.cfg.Executable, s.cfg.UserData)
@@ -419,6 +441,23 @@ func (s *Session) Prepare(ctx context.Context) error {
 	s.mu.Unlock()
 	for _, finding := range findings {
 		s.addActivity(Activity{Kind: "finding", Name: finding.Category, Summary: finding.Summary, OK: finding.Severity != model.SeverityError})
+	}
+
+	if !force {
+		if healthy, detail := s.startupCheck(); healthy {
+			s.mu.Lock()
+			s.startup = detail
+			s.findings = append(s.findings, model.Finding{
+				Category: "startup-ok",
+				Severity: model.SeverityInfo,
+				Summary:  s.text("Cherry Studio starts normally.", "Cherry Studio 可以正常启动。"),
+				Evidence: detail,
+			})
+			s.mu.Unlock()
+			s.addActivity(Activity{Kind: "step", Summary: s.text("Startup check passed", "启动检查通过"), OK: true})
+			s.phaseSet(PhaseHealthy)
+			return nil
+		}
 	}
 
 	fingerprint, _ := preflight.Fingerprint(dbPath)
@@ -529,6 +568,37 @@ func (s *Session) Prepare(ctx context.Context) error {
 	s.phaseSet(PhaseReady)
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Diagnosis complete. Review the findings and model.", "诊断完成，请确认问题与模型。"), OK: true})
 	return nil
+}
+
+// startupCheck decides whether the app already starts; it never quits a
+// running app. A relocation-free launch is probed only when the app is closed.
+func (s *Session) startupCheck() (bool, string) {
+	if s.cfg.BootCheckSeconds <= 0 || s.cfg.SkipBootCheck {
+		return false, ""
+	}
+	if verify.IsAlive("", 0) {
+		return true, s.text("Cherry Studio is already running.", "Cherry Studio 正在运行。")
+	}
+	executable := s.cfg.Executable
+	if executable == "" {
+		executable = verify.FindExecutable()
+	}
+	fatalBefore := len(preflight.Logs(s.logsDir))
+	launch := verify.LaunchApp(executable)
+	if !launch.Started {
+		return false, launch.Detail
+	}
+	deadline := time.Now().Add(time.Duration(s.cfg.BootCheckSeconds) * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(time.Second)
+		if !verify.IsAlive(executable, launch.PID) {
+			return false, s.text("The app exited during startup.", "应用在启动过程中退出了。")
+		}
+	}
+	if len(preflight.Logs(s.logsDir)) > fatalBefore {
+		return false, s.text("New fatal log entries appeared during startup.", "启动过程中出现了新的严重日志。")
+	}
+	return true, s.text("Cherry Studio started and stayed alive.", "Cherry Studio 已启动并保持运行。")
 }
 
 func (s *Session) recordAttempt(attempt providers.Attempt) {

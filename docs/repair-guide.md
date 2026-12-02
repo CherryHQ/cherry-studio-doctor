@@ -14,7 +14,7 @@ cherry-studio-doctor --user-data "<user data dir>" --executable "<Cherry Studio 
 
 ## What happens
 
-1. Doctor finds your Cherry Studio data and checks the database, logs, and restore state without changing anything.
+1. Doctor finds your Cherry Studio data and checks the database, logs, and restore state without changing anything. If Cherry Studio already starts (it is running, or a short relaunch probe stays healthy), it stops here and leaves your data untouched.
 2. It lists the providers and models stored in the app and recommends one. You can accept it or choose another. Using a model may incur charges from that provider.
 3. It tests the model, including whether it can call tools. If it fails, it tries the next candidate; if none works, it stops without touching your data.
 4. It creates a backup, verifies the archive, and shows what the repair may change. Choose the backup scope; a smaller scope restores less.

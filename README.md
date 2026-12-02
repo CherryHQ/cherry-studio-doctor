@@ -26,11 +26,12 @@ docs/                 bilingual repair guide
 
 1. Locates the user data directory (flag, portable install, `~/.cherrystudio/boot-config.json`, platform default) and the SQLite database.
 2. Runs a read-only preflight: `quick_check`, migration table, restore journal, fatal log entries, writability, free space.
-3. Reads enabled providers, API keys, models, and endpoint overrides from the database; resolves missing base URLs from the embedded provider registry and ranks candidates.
-4. Validates the selected model by forcing a `report_ready` tool call, trying a bounded candidate chain. A model that cannot call tools is unusable for repair.
-5. Creates a verified archive before anything changes (`full`, `db`, or `minimal`), records its SHA-256 in a ledger, and waits for the typed risk confirmation.
-6. Runs the repair agent in-process. Its tools read the user data and edit a sandbox copy of the database and files; `commit_fix` applies the tested result to live data only after `quick_check` passes.
-7. Relaunches Cherry Studio and requires it to stay alive without new fatal log entries. On failure, restores the backup (or a quarantine copy when the live database changed since preflight) and marks the ledger `rolled_back`.
+3. Checks whether Cherry Studio already starts. A running app is accepted as-is; a closed app is launched once and must stay alive through a short probe window without new fatal log entries. A working installation ends `healthy` before any model call, backup, or repair; the UI can still continue on request.
+4. Reads enabled providers, API keys, models, and endpoint overrides from the database; resolves missing base URLs from the embedded provider registry and ranks candidates.
+5. Validates the selected model by forcing a `report_ready` tool call, trying a bounded candidate chain. A model that cannot call tools is unusable for repair.
+6. Creates a verified archive before anything changes (`full`, `db`, or `minimal`), records its SHA-256 in a ledger, and waits for the typed risk confirmation.
+7. Runs the repair agent in-process. Its tools read the user data and edit a sandbox copy of the database and files; `commit_fix` applies the tested result to live data only after `quick_check` passes.
+8. Relaunches Cherry Studio and requires it to stay alive without new fatal log entries. On failure, restores the backup (or a quarantine copy when the live database changed since preflight) and marks the ledger `rolled_back`.
 
 There is no shell tool and nothing is downloaded at repair time.
 

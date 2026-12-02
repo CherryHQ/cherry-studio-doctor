@@ -64,6 +64,12 @@ func LaunchApp(executable string) Launch {
 	return Launch{Started: true, PID: pid}
 }
 
+// FindExecutable returns the installed app path for a closed-app probe; darwin
+// launches through `open` instead and returns an empty path.
+func FindExecutable() string {
+	return findExecutable()
+}
+
 func findExecutable() string {
 	var candidates []string
 	if runtime.GOOS == "windows" {

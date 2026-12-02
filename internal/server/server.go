@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -269,10 +270,17 @@ func (s *Server) handlePrepare(writer http.ResponseWriter, request *http.Request
 		http.Error(writer, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	var body struct {
+		Force bool `json:"force"`
+	}
+	if err := decode(request, &body); err != nil && !errors.Is(err, io.EOF) {
+		writeError(writer, err, http.StatusBadRequest)
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		_ = s.session.Prepare(ctx)
+		_ = s.session.Prepare(ctx, body.Force)
 	}()
 	writeJSON(writer, map[string]any{"ok": true})
 }

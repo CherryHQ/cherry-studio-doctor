@@ -31,7 +31,9 @@ type options struct {
 	backupMode    string
 	model         string
 	verifySeconds int
+	bootSeconds   int
 	parentPID     int
+	skipBootCheck bool
 	skipRelaunch  bool
 	keepBackup    bool
 	open          bool
@@ -100,6 +102,9 @@ func run(args []string) error {
 		KeepBackup:    opts.keepBackup,
 		VerifySeconds: opts.verifySeconds,
 		Headless:      opts.headless,
+
+		BootCheckSeconds: opts.bootSeconds,
+		SkipBootCheck:    opts.skipBootCheck,
 	})
 	if err != nil {
 		return err
@@ -116,6 +121,7 @@ func parse(args []string) (options, error) {
 		mode:          "serve",
 		backupMode:    string(model.BackupDB),
 		verifySeconds: 20,
+		bootSeconds:   12,
 	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		defaults.mode = args[0]
@@ -132,7 +138,9 @@ func parse(args []string) (options, error) {
 	set.StringVar(&opts.backupMode, "backup", string(model.BackupDB), "full, db, or minimal")
 	set.StringVar(&opts.model, "model", "auto", "model label provider::model, or auto")
 	set.IntVar(&opts.verifySeconds, "verify-seconds", 20, "seconds to observe the relaunched app; 0 skips verification")
+	set.IntVar(&opts.bootSeconds, "boot-check-seconds", 12, "startup probe window for a closed app; 0 disables the check")
 	set.IntVar(&opts.parentPID, "parent-pid", 0, "wait for this process to exit before touching the database")
+	set.BoolVar(&opts.skipBootCheck, "skip-boot-check", false, "skip the startup probe (launched from a startup failure)")
 	set.BoolVar(&opts.skipRelaunch, "skip-relaunch", false, "do not relaunch Cherry Studio during verification")
 	set.BoolVar(&opts.keepBackup, "keep-backup", false, "keep the backup archive after cleanup")
 	set.BoolVar(&opts.open, "open", false, "open the repair UI in the default browser")
@@ -187,11 +195,14 @@ func runHeadless(current *session.Session, opts options) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
 	defer cancel()
-	if err := current.Prepare(ctx); err != nil {
+	if err := current.Prepare(ctx, false); err != nil {
 		return err
 	}
 	snapshot := current.Snapshot()
 	printSnapshot(snapshot, opts.json)
+	if snapshot.Phase == session.PhaseHealthy {
+		return nil
+	}
 	if len(snapshot.Candidates) == 0 {
 		return fmt.Errorf("no model candidates")
 	}
@@ -314,7 +325,9 @@ Flags:
   --backup <mode>         full | db | minimal (default db)
   --model <label>         provider::model, or auto
   --verify-seconds <n>    Observe the relaunched app (default 20, 0 skips)
+  --boot-check-seconds <n>  Startup probe window for a closed app (default 12, 0 disables)
   --parent-pid <pid>      Wait for this process to exit before opening the database
+  --skip-boot-check       Skip the startup probe (launched from a startup failure)
   --skip-relaunch         Do not relaunch the app during verification
   --keep-backup           Keep the backup after cleanup
   --open                  Open the UI in the default browser

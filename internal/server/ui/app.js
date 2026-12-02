@@ -14,6 +14,9 @@
         'Doctor 会在本机检查数据库、日志与启动配置，并调用你已配置的模型给出最小修复。所有操作可撤销，修复前会先创建备份。',
       start: '开始诊断',
       startNote: 'Doctor 在本机运行，API Key 不会离开这台电脑，也不会写入报告。',
+      healthyTitle: 'Cherry Studio 可以正常启动',
+      healthyDesc: '启动检查已通过，没有发现需要修复的启动问题。',
+      healthyContinue: '仍然检查并修复',
       findingsTitle: '诊断结果',
       findingsDesc: '以下问题来自数据库、恢复日志与近期错误日志的只读检查。',
       noFindings: '没有发现明显问题。',
@@ -146,6 +149,9 @@
         'Doctor inspects the database, logs, and boot configuration on this machine, then asks one of your configured models for the smallest safe fix. Every change can be rolled back, and a backup is created first.',
       start: 'Start diagnosis',
       startNote: 'Doctor runs locally. API keys never leave this machine and are never written to the report.',
+      healthyTitle: 'Cherry Studio starts normally',
+      healthyDesc: 'The startup check passed and found no startup problem to repair.',
+      healthyContinue: 'Check and repair anyway',
       findingsTitle: 'Findings',
       findingsDesc: 'Read-only checks against the database, restore journal, and recent error logs.',
       noFindings: 'No obvious problems were found.',
@@ -391,6 +397,8 @@
         return 'diagnose'
       case 'validating':
         return 'model'
+      case 'healthy':
+        return 'diagnose'
       case 'ready':
         return 'confirm'
       case 'backing-up':
@@ -442,7 +450,15 @@
 
     switch (view) {
       case 'diagnose':
-        blocks.push(phase === 'init' ? hero() : state.findings?.length ? findingsCard() : activityCard())
+        blocks.push(
+          phase === 'healthy'
+            ? healthyCard()
+            : phase === 'init'
+              ? hero()
+              : state.findings?.length
+                ? findingsCard()
+                : activityCard()
+        )
         break
       case 'model':
         blocks.push(state.candidates?.length ? modelCard() : activityCard())
@@ -505,7 +521,26 @@
     </section>`
   }
 
+  function healthyCard() {
+    const detail = state.startupDetail ? `<p class="card-desc">${esc(state.startupDetail)}</p>` : ''
+    return `<section class="card hero">
+      <div class="hero-icon">${ICONS.check}</div>
+      <h1>${esc(t('healthyTitle'))}</h1>
+      <p>${esc(t('healthyDesc'))}</p>
+      ${detail}
+      <div class="actions">
+        <button class="button secondary" id="continueButton" ${busyAction === 'prepare' ? 'disabled' : ''}>
+          ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}
+          ${esc(t('healthyContinue'))}
+        </button>
+      </div>
+    </section>`
+  }
+
   function visibleSteps(snapshot) {
+    if (phaseOf(snapshot) === 'healthy') {
+      return (snapshot.steps || []).filter((step) => step.id === 'diagnose')
+    }
     const started =
       ['backing-up', 'repairing', 'verifying', 'succeeded', 'failed', 'rolled-back'].includes(phaseOf(snapshot)) ||
       Boolean(snapshot.backup)
@@ -821,6 +856,21 @@
         if (!target) return
         viewStep = target
         render()
+      })
+    }
+
+    const continueButton = el('continueButton')
+    if (continueButton) {
+      continueButton.addEventListener('click', async () => {
+        busyAction = 'prepare'
+        render()
+        try {
+          await api('/api/prepare', { method: 'POST', body: JSON.stringify({ force: true }) })
+        } catch (error) {
+          busyAction = ''
+          render()
+          toast(error.message)
+        }
       })
     }
 
