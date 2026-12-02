@@ -40,6 +40,16 @@
       noModelDesc:
         'Doctor 需要调用一个你已配置的模型来生成修复方案。请先在 Cherry Studio 中添加模型与 API Key，再回到这里重新诊断；如果 Cherry Studio 打不开，可以先打开数据目录检查配置。',
       retryDiagnosis: '重新诊断',
+      recoveryModelTitle: '这次修复不需要模型',
+      recoveryModelDesc:
+        '旧数据库仍保存在磁盘上，修复步骤是固定的：先备份，再把旧数据库复制回原位。不会调用任何模型，也不需要 API Key。',
+      recoveryTitle: '恢复中断的备份恢复',
+      recoveryDesc:
+        '上次“恢复备份”在替换数据库时中断：旧数据库仍保存在旁边，Cherry Studio 因此无法启动。Doctor 会按固定步骤把旧数据库放回原位，并停用未完成的恢复记录。',
+      recoveryAside: '旧数据库位置',
+      recoveryJournal: '未完成恢复的状态',
+      recoveryBackupHint: '开始前会把恢复记录和旧数据库快照备份到：',
+      recoveryProgress: '正在把旧数据库放回原位',
       backupTitle: '备份范围',
       backupDesc: '选择修复前要保留的数据范围。确认后开始修复时，第一步就是创建备份。',
       backupDest: '备份位置',
@@ -77,6 +87,8 @@
       activityEmpty: '等待开始…',
       resultOk: '修复成功',
       resultOkDetail: 'Cherry Studio 已重新启动并通过验证，修复结果已写入数据库，现在可以正常使用。',
+      resultRecoveryDetail:
+        '已把恢复前的数据库放回原位，Cherry Studio 已重新启动并通过验证。未完成的恢复记录已停用，原来的备份包仍保留。',
       resultBad: '修复未完成',
       resultBadDetail: '修复没有写入任何数据，你的数据保持原样。可以下载报告后稍后再试。',
       resultRolled: '已回滚',
@@ -87,6 +99,7 @@
       resultCancelled: '修复已取消',
       resultCancelledDetail: '已按你的要求停止，没有写入任何数据。',
       reason: '原因',
+      conclusion: '结论',
       summary: '模型结论',
       details: '技术详情',
       moreModels: '更多服务商模型（{count}）',
@@ -145,6 +158,7 @@
         'migration-drift': '迁移表缺失',
         'database-unopenable': '数据库无法打开',
         'restore-journal': '未完成的恢复日志',
+        'restore-stranded': '中断的备份恢复',
         'logs-fatal': '日志中的致命错误',
         'data-unwritable': '数据目录不可写',
         'disk-space': '磁盘空间不足',
@@ -210,6 +224,16 @@
       noModelDesc:
         'Doctor needs one of your configured models to draft a fix. Add a model and API key in Cherry Studio, then diagnose again. If Cherry Studio cannot start, open the data folder to check the configuration first.',
       retryDiagnosis: 'Diagnose again',
+      recoveryModelTitle: 'No model is needed for this repair',
+      recoveryModelDesc:
+        'The previous database is still on disk, so the fix is a fixed sequence: back up, then copy the previous database back into place. No model or API key is used.',
+      recoveryTitle: 'Recover the interrupted restore',
+      recoveryDesc:
+        'The last backup restore stopped while swapping the database. The previous database is still parked beside the live slot, so Cherry Studio refuses to start. Doctor puts it back with fixed steps and disables the unfinished restore record.',
+      recoveryAside: 'Previous database',
+      recoveryJournal: 'Unfinished restore state',
+      recoveryBackupHint: 'Before touching anything, the restore record and a database snapshot are backed up here:',
+      recoveryProgress: 'Putting the previous database back in place',
       backupTitle: 'Backup scope',
       backupDesc: 'Choose how much data to preserve. Starting the repair creates the backup first.',
       backupDest: 'Backup location',
@@ -250,6 +274,8 @@
       resultOk: 'Repair succeeded',
       resultOkDetail:
         'Cherry Studio restarted and passed verification. The fix is in the database, and the app is ready to use.',
+      resultRecoveryDetail:
+        'The previous database is back in place and Cherry Studio restarted and passed verification. The unfinished restore record is disabled, and the original backup archive is untouched.',
       resultBad: 'Repair did not finish',
       resultBadDetail:
         'Nothing was written, so your data is unchanged. Download the report and try again later.',
@@ -262,6 +288,7 @@
       resultCancelled: 'Repair cancelled',
       resultCancelledDetail: 'Stopped as you asked; nothing was written to the database.',
       reason: 'Reason',
+      conclusion: 'Conclusion',
       summary: 'Model summary',
       details: 'Technical details',
       moreModels: 'More provider models ({count})',
@@ -321,6 +348,7 @@
         'migration-drift': 'Migration table is missing',
         'database-unopenable': 'Database cannot be opened',
         'restore-journal': 'Unfinished restore journal',
+        'restore-stranded': 'Interrupted restore',
         'logs-fatal': 'Fatal error in logs',
         'data-unwritable': 'Data directory is not writable',
         'disk-space': 'Low disk space',
@@ -504,6 +532,10 @@
     return first ? first.label : ''
   }
 
+  function canStartRepair() {
+    return Boolean(state && state.recovery) || Boolean(selectedLabel(state))
+  }
+
   function render() {
     if (!state || shuttingDown) return
     const phase = phaseOf(state)
@@ -533,15 +565,20 @@
         break
       case 'model':
         blocks.push(
-          state.candidates?.length
-            ? modelCard()
-            : ['ready', 'failed', 'rolled-back'].includes(phase)
-              ? noModelCard()
-              : activityCard()
+          state.recovery
+            ? recoveryModelCard()
+            : state.candidates?.length
+              ? modelCard()
+              : ['ready', 'failed', 'rolled-back'].includes(phase)
+                ? noModelCard()
+                : activityCard()
         )
         break
       case 'confirm':
-        if (!selectedLabel(state) && ['ready', 'failed', 'rolled-back'].includes(phase) && !state.backup) {
+        if (state.recovery && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
+          blocks.push(recoveryCard())
+          blocks.push(riskCard())
+        } else if (!selectedLabel(state) && ['ready', 'failed', 'rolled-back'].includes(phase) && !state.backup) {
           blocks.push(noModelCard())
         } else if (!state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
           blocks.push(backupCard())
@@ -563,10 +600,10 @@
     }
 
     if (!isBusy(state) && reachedSteps().length > 1) {
-      const startHere = view === 'confirm' && confirmStartable() && Boolean(selectedLabel(state))
+      const startHere = view === 'confirm' && confirmStartable() && canStartRepair()
       const next = stepNeighbor(1)
       const action = startHere
-        ? `<button class="button" id="startButton" ${selectedLabel(state) ? '' : 'disabled'}>
+        ? `<button class="button" id="startButton" ${canStartRepair() ? '' : 'disabled'}>
             ${busyAction === 'start' ? '<span class="spinner"></span>' : ''}${esc(t('startRepair'))}
           </button>`
         : next
@@ -785,6 +822,33 @@
     </section>`
   }
 
+  function recoveryModelCard() {
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('recoveryModelTitle'))}</h2><p class="card-desc">${esc(t('recoveryModelDesc'))}</p></div>
+      </div>
+    </section>`
+  }
+
+  function recoveryCard() {
+    const recovery = state.recovery || {}
+    const rows = []
+    if (recovery.aside) rows.push([t('recoveryAside'), recovery.aside])
+    if (recovery.journalState) rows.push([t('recoveryJournal'), recovery.journalState])
+    const destination = state.sessionDir
+      ? `<p class="hint">${esc(t('recoveryBackupHint'))} <span class="mono">${esc(state.sessionDir)}/backup</span></p>`
+      : ''
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('recoveryTitle'))}</h2><p class="card-desc">${esc(t('recoveryDesc'))}</p></div>
+      </div>
+      <dl class="kv">${rows
+        .map(([label, value]) => `<dt>${esc(label)}</dt><dd class="mono">${esc(value)}</dd>`)
+        .join('')}</dl>
+      ${destination}
+    </section>`
+  }
+
   function backupCard() {
     const mode = state.backupMode || 'db'
     const modes = [
@@ -894,6 +958,7 @@
   }
 
   function progressText(phase) {
+    if (state.recovery && phase === 'repairing') return t('recoveryProgress')
     const key = {
       waiting: 'progressWaiting',
       diagnosing: 'progressDiagnosing',
@@ -984,7 +1049,9 @@
             ? t('resultCancelled')
             : t('resultBad')
     const detail = ok
-      ? t('resultOkDetail')
+      ? state.recovery
+        ? t('resultRecoveryDetail')
+        : t('resultOkDetail')
       : rollbackFailed
         ? t('resultRollbackFailedDetail')
         : rolled
@@ -1028,7 +1095,7 @@
           ${reason}
           ${
             state.summary
-              ? `<details class="result-more"><summary>${esc(t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
+              ? `<details class="result-more"><summary>${esc(state.recovery ? t('conclusion') : t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
               : ''
           }
         </div>

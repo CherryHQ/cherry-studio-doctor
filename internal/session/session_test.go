@@ -455,6 +455,168 @@ func TestStartFailsWithoutACommitAndKeepsTheDatabase(t *testing.T) {
 	}
 }
 
+const strandedRestoreID = "restore-test"
+
+func (e *env) strandedAsidePath() string {
+	return filepath.Join(e.userData, "restore-staging", strandedRestoreID, "aside", "cherrystudio.sqlite")
+}
+
+func (e *env) strandedJournalPath() string {
+	return filepath.Join(e.userData, "Data", "restore-journal.json")
+}
+
+// strandedSessionEnv parks the seeded live database aside and writes the journal
+// the app leaves behind when a restore promotion is interrupted: exactly the
+// shape Cherry Studio refuses to boot on.
+func strandedSessionEnv(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t, nil, testdb.Options{})
+	aside := e.strandedAsidePath()
+	if err := os.MkdirAll(filepath.Dir(aside), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(e.databasePath(), aside); err != nil {
+		t.Fatal(err)
+	}
+	doc := map[string]any{
+		"version":   1,
+		"restoreId": strandedRestoreID,
+		"createdAt": "2026-01-01T00:00:00.000Z",
+		"state":     "promoting",
+		"step":      "live-aside",
+		"db": map[string]any{
+			"promote":     filepath.Join("restore-staging", strandedRestoreID, "work.sqlite"),
+			"aside":       filepath.Join("restore-staging", strandedRestoreID, "aside", "cherrystudio.sqlite"),
+			"fingerprint": "fingerprint",
+			"chain":       []map[string]any{{"folderMillis": 1, "hash": "abc"}},
+		},
+		"fileResources": []any{},
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.strandedJournalPath(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func providerCount(t *testing.T, path string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM user_provider").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func TestPrepareDetectsStrandedRestore(t *testing.T) {
+	e := strandedSessionEnv(t)
+	if err := e.session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseReady {
+		t.Fatalf("phase = %s, error = %s", snapshot.Phase, snapshot.Error)
+	}
+	if snapshot.Recovery == nil || snapshot.Recovery.Kind != "stranded-restore" {
+		t.Fatalf("recovery = %+v", snapshot.Recovery)
+	}
+	if snapshot.Recovery.JournalState != "promoting" || snapshot.Recovery.Aside != e.strandedAsidePath() {
+		t.Fatalf("recovery = %+v", snapshot.Recovery)
+	}
+	if len(snapshot.Candidates) != 0 {
+		t.Fatalf("a stranded recovery must not need a model: %+v", snapshot.Candidates)
+	}
+	categories := map[string]bool{}
+	for _, finding := range snapshot.Findings {
+		categories[finding.Category] = true
+	}
+	if !categories["restore-stranded"] || !categories["restore-journal"] {
+		t.Fatalf("findings = %+v", snapshot.Findings)
+	}
+}
+
+func TestStartRecoversStrandedDatabaseWithoutModel(t *testing.T) {
+	e := strandedSessionEnv(t)
+	if err := e.session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Start(t.Context(), StartRequest{}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseSucceeded || snapshot.Outcome != "succeeded" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if snapshot.Backup == nil || snapshot.Backup.Mode != model.BackupRestore {
+		t.Fatalf("backup = %+v", snapshot.Backup)
+	}
+	if snapshot.Summary == "" || snapshot.ReportPath == "" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if providerCount(t, e.databasePath()) != 1 {
+		t.Fatal("the previous database was not restored into the live slot")
+	}
+	if _, err := os.Stat(e.strandedAsidePath()); err != nil {
+		t.Fatalf("the aside database must be preserved: %v", err)
+	}
+	if _, err := os.Stat(e.strandedJournalPath()); !os.IsNotExist(err) {
+		t.Fatalf("the active journal must be moved aside, err = %v", err)
+	}
+	quarantined, err := filepath.Glob(filepath.Join(e.userData, "Data", "restore-journal.failed-*.json"))
+	if err != nil || len(quarantined) != 1 {
+		t.Fatalf("quarantined journal = %v err = %v", quarantined, err)
+	}
+	if _, err := os.Stat(snapshot.Backup.Path); err != nil {
+		t.Fatalf("backup archive missing: %v", err)
+	}
+	state := ledger.Load(snapshot.SessionDir)
+	if state == nil || state.State != ledger.Succeeded {
+		t.Fatalf("ledger state = %+v", state)
+	}
+}
+
+func TestRollbackAfterStrandedRecoveryRestoresTheStrandedState(t *testing.T) {
+	e := strandedSessionEnv(t)
+	if err := e.session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Start(t.Context(), StartRequest{}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	backupPath := e.session.Snapshot().Backup.Path
+	if err := e.session.Rollback(); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseRolledBack || snapshot.Rollback == "" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if _, err := os.Stat(e.databasePath()); !os.IsNotExist(err) {
+		t.Fatalf("rollback must clear the live slot again, err = %v", err)
+	}
+	if _, err := os.Stat(e.strandedJournalPath()); err != nil {
+		t.Fatalf("rollback must restore the original journal: %v", err)
+	}
+	if providerCount(t, e.strandedAsidePath()) != 1 {
+		t.Fatal("rollback changed the aside database")
+	}
+	if _, err := os.Stat(backupPath); err != nil {
+		t.Fatalf("rollback must keep the backup archive: %v", err)
+	}
+	state := ledger.Load(snapshot.SessionDir)
+	if state == nil || state.State != ledger.RolledBack {
+		t.Fatalf("ledger state = %+v", state)
+	}
+}
+
 func TestBackupModeMustChangeBeforeStart(t *testing.T) {
 	e := newEnv(t, nil, testdb.Options{})
 	if err := e.session.SetBackupMode("bogus"); err == nil {

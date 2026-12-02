@@ -96,6 +96,15 @@ type StepView struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// RecoveryView tells the UI that this repair is a deterministic recovery of an
+// interrupted restore, so it needs no model and uses its own wording.
+type RecoveryView struct {
+	Kind         string `json:"kind"`
+	JournalState string `json:"journalState,omitempty"`
+	Aside        string `json:"aside,omitempty"`
+	Live         string `json:"live,omitempty"`
+}
+
 type Activity struct {
 	TS      string `json:"ts"`
 	Kind    string `json:"kind"`
@@ -134,6 +143,7 @@ type Snapshot struct {
 	ModelRef       string              `json:"modelRef,omitempty"`
 	StartupDetail  string              `json:"startupDetail,omitempty"`
 	LaunchReason   string              `json:"launchReason,omitempty"`
+	Recovery       *RecoveryView       `json:"recovery,omitempty"`
 	StartedAt      string              `json:"startedAt,omitempty"`
 	Error          string              `json:"error,omitempty"`
 	FailureKind    string              `json:"failureKind,omitempty"`
@@ -175,6 +185,8 @@ type Session struct {
 	startup       string
 	startedAt     string
 	finishedAt    string
+	recovery      *restore.StrandedPlan
+	recoveryApply *restore.ApplyResult
 
 	subscribers map[chan []byte]struct{}
 	broadcast   chan struct{}
@@ -309,6 +321,15 @@ func (s *Session) snapshotLocked() Snapshot {
 	activity := make([]Activity, len(s.activity))
 	copy(activity, s.activity)
 	selected := s.selected
+	var recovery *RecoveryView
+	if s.recovery != nil {
+		recovery = &RecoveryView{
+			Kind:         "stranded-restore",
+			JournalState: s.recovery.JournalState,
+			Aside:        s.recovery.AsidePath,
+			Live:         s.recovery.LivePath,
+		}
+	}
 	return Snapshot{
 		Phase:          s.phase,
 		Locale:         s.cfg.Locale,
@@ -338,6 +359,7 @@ func (s *Session) snapshotLocked() Snapshot {
 		ModelRef:       s.selected,
 		StartupDetail:  s.startup,
 		LaunchReason:   s.cfg.LaunchReason,
+		Recovery:       recovery,
 		StartedAt:      s.startedAt,
 		Error:          s.lastError,
 		FailureKind:    s.failureKind,
@@ -493,6 +515,46 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	}
 
 	if _, err := os.Stat(dbPath); err != nil {
+		if plan := restore.InspectStranded(userData, dbPath); plan != nil {
+			findings := []model.Finding{
+				{
+					Category: "restore-stranded",
+					Severity: model.SeverityError,
+					Summary: s.text(
+						"An unfinished backup restore left the previous database beside the live one, so Cherry Studio refuses to start.",
+						"未完成的备份恢复把旧数据库留在了旁边，Cherry Studio 因此拒绝启动。",
+					),
+					Evidence: plan.AsidePath,
+				},
+				{
+					Category: "restore-journal",
+					Severity: model.SeverityWarning,
+					Summary:  s.text("Restore journal state: ", "恢复记录状态：") + plan.JournalState,
+					Evidence: plan.JournalPath,
+				},
+			}
+			findings = append(findings, preflight.Logs(s.logsDir)...)
+			findings = append(findings, preflight.DataDirectory(userData)...)
+			s.mu.Lock()
+			s.recovery = plan
+			s.findings = findings
+			s.mu.Unlock()
+			for _, finding := range findings {
+				s.addActivity(Activity{Kind: "finding", Name: finding.Category, Summary: finding.Summary, OK: finding.Severity != model.SeverityError})
+			}
+			fingerprint, _ := preflight.Fingerprint(dbPath)
+			s.mu.Lock()
+			s.ledger = ledger.Create(s.cfg.SessionDir, userData, dbPath, s.cfg.BackupMode, fingerprint)
+			_ = ledger.Save(s.ledger)
+			s.mu.Unlock()
+			s.addActivity(Activity{
+				Kind:    "step",
+				Summary: s.text("The previous database can be recovered with fixed steps, no model needed.", "可以用固定步骤找回旧数据库，不需要模型。"),
+				OK:      true,
+			})
+			s.phaseSet(PhaseReady)
+			return nil
+		}
 		s.mu.Lock()
 		s.findings = []model.Finding{{
 			Category: "database-missing",
@@ -882,6 +944,13 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	}
 
 	s.mu.Lock()
+	recovery := s.recovery
+	s.mu.Unlock()
+	if recovery != nil {
+		return s.startRecovery(runCtx)
+	}
+
+	s.mu.Lock()
 	candidate := s.findCandidate(request.Model)
 	if candidate == nil && s.recommended != "" {
 		candidate = s.findCandidate(s.recommended)
@@ -1089,6 +1158,129 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	return nil
 }
 
+// startRecovery handles the stranded-restore case with fixed steps. It runs
+// before model resolution because a missing live database also removes the
+// provider configuration, so no model could be selected anyway.
+func (s *Session) startRecovery(ctx context.Context) error {
+	s.mu.Lock()
+	plan := *s.recovery
+	s.startedAt = model.Now()
+	s.mu.Unlock()
+
+	cancelText := s.text("The recovery was cancelled.", "恢复已取消。")
+	cancelled := func() error {
+		s.setFailure("cancelled", cancelText)
+		s.markFailed(cancelText)
+		s.phaseSet(PhaseFailed)
+		s.writeReport("failed")
+		return ctx.Err()
+	}
+	if ctx.Err() != nil {
+		return cancelled()
+	}
+
+	s.addActivity(Activity{
+		Kind:    "step",
+		Summary: s.text("Recovering the previous database with fixed steps (no model)", "正在按固定步骤恢复旧数据库（不需要模型）"),
+		OK:      true,
+	})
+
+	s.phaseSet(PhaseBackup)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Creating a consistent backup", "正在创建数据备份"), OK: true})
+	s.mu.Lock()
+	backupDir := filepath.Join(s.cfg.SessionDir, "backup")
+	s.mu.Unlock()
+	result, err := backup.CreateRestore(backup.RestoreOptions{
+		AsidePath:   plan.AsidePath,
+		JournalPath: plan.JournalPath,
+		BackupDir:   backupDir,
+	})
+	if err != nil {
+		detail := "backup failed: " + err.Error()
+		s.setFailure("not-applied", detail)
+		s.markFailed(detail)
+		s.phaseSet(PhaseFailed)
+		s.fail(fmt.Errorf("backup failed: %w", err))
+		s.writeReport("failed")
+		return err
+	}
+	s.mu.Lock()
+	s.backup = result
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Backup, func(l *ledger.Ledger) {
+			l.BackupPath = result.Path
+			l.BackupSHA = result.SHA256
+			l.BackupMode = result.Mode
+		})
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "backup", Name: result.Path, Summary: result.SHA256, OK: true})
+
+	if ctx.Err() != nil {
+		return cancelled()
+	}
+
+	s.phaseSet(PhaseRepair)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Putting the previous database back in place", "正在把恢复前的数据库放回原位"), OK: true})
+	applied, err := restore.ApplyStranded(plan)
+	if err != nil {
+		if ctx.Err() != nil {
+			return cancelled()
+		}
+		s.setFailure("not-applied", err.Error())
+		s.markFailed(err.Error())
+		s.phaseSet(PhaseFailed)
+		s.fail(err)
+		s.writeReport("failed")
+		return err
+	}
+	s.mu.Lock()
+	s.recoveryApply = applied
+	s.appliedAt = model.Now()
+	if s.ledger != nil {
+		if s.ledger.State == ledger.Preflight || s.ledger.State == ledger.Backup {
+			_ = s.ledger.Transition(ledger.Running, func(l *ledger.Ledger) { l.AppliedAt = s.appliedAt })
+		} else {
+			s.ledger.Update(func(l *ledger.Ledger) { l.AppliedAt = s.appliedAt })
+		}
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "step", Summary: s.text("The previous database is back in place", "恢复前的数据库已放回原位"), OK: true})
+	s.addActivity(Activity{Kind: "step", Summary: s.text("The unfinished restore record is disabled", "未完成的恢复记录已停用"), OK: true})
+	s.mu.Lock()
+	s.summary = s.text(
+		"The previous database is back in place and the unfinished restore record is disabled. The downloaded backup archive is untouched, so the restore can be tried again later.",
+		"已放回恢复前的数据库，并停用了未完成的恢复记录。原来的备份包没有被改动，之后仍可以重新尝试恢复。",
+	)
+	s.mu.Unlock()
+
+	s.phaseSet(PhaseVerify)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
+	verifyResult := s.verify(ctx)
+	if ctx.Err() != nil {
+		s.failWithRollback(s.text("The recovery was cancelled before verification finished.", "恢复在验证完成前被取消。"))
+		return ctx.Err()
+	}
+	if !verifyResult.OK {
+		s.failWithRollback(verifyResult.Detail)
+		return errors.New(verifyResult.Detail)
+	}
+	s.mu.Lock()
+	s.outcome = "succeeded"
+	s.finishedAt = model.Now()
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Succeeded, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.phaseSet(PhaseSucceeded)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Recovery verified", "恢复已通过验证"), OK: true})
+	s.writeReport("succeeded")
+	return nil
+}
+
 // Cancel stops an in-flight repair. If a change was already applied, the
 // failure path rolls the backup back before reporting the outcome.
 func (s *Session) Cancel() error {
@@ -1158,19 +1350,33 @@ func (s *Session) rollbackLocked() (string, error) {
 	dbPath := s.dbPath
 	userData := s.userData
 	bootConfig := s.bootConfig
+	plan := s.recovery
+	applied := s.recoveryApply
 	s.mu.Unlock()
 	if backupResult == nil {
 		return "", errors.New("no backup is available")
 	}
-	result, err := restore.Restore(restore.Options{
-		ArchivePath:    backupResult.Path,
-		UserData:       userData,
-		DBPath:         dbPath,
-		BootConfigPath: bootConfig,
-		WorkDir:        s.cfg.SessionDir,
-	})
-	if err != nil {
-		return "", err
+	location := ""
+	if applied != nil && plan != nil {
+		if err := restore.UndoStranded(*plan, applied); err != nil {
+			return "", err
+		}
+		s.mu.Lock()
+		s.recoveryApply = nil
+		s.mu.Unlock()
+		location = backupResult.Path
+	} else {
+		result, err := restore.Restore(restore.Options{
+			ArchivePath:    backupResult.Path,
+			UserData:       userData,
+			DBPath:         dbPath,
+			BootConfigPath: bootConfig,
+			WorkDir:        s.cfg.SessionDir,
+		})
+		if err != nil {
+			return "", err
+		}
+		location = result.Location
 	}
 	s.mu.Lock()
 	if s.ledger != nil {
@@ -1185,7 +1391,7 @@ func (s *Session) rollbackLocked() (string, error) {
 		_ = ledger.Save(s.ledger)
 	}
 	s.mu.Unlock()
-	return result.Location, nil
+	return location, nil
 }
 
 func (s *Session) Rollback() error {

@@ -88,6 +88,9 @@ const (
 	BackupFull    BackupMode = "full"
 	BackupDB      BackupMode = "db"
 	BackupMinimal BackupMode = "minimal"
+	// BackupRestore snapshots the parked database and restore journal before a
+	// deterministic stranded-restore recovery; it is not a user-selectable mode.
+	BackupRestore BackupMode = "restore"
 )
 
 func ParseBackupMode(value string) (BackupMode, bool) {
