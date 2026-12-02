@@ -63,7 +63,7 @@ git tag v0.1.3
 git push origin v0.1.0
 ```
 
-Assets are named `cherry-studio-doctor-<goos>-<goarch>[.exe]` plus `checksums.txt`. The app downloads the asset for its platform, verifies the checksum, and stages it as `cherry-studio-doctor[.exe]`.
+Assets are named `cherry-studio-doctor-<goos>-<goarch>[.exe]` plus `checksums.txt`. The app downloads the asset for its platform, verifies the checksum, and stages it as `cherry-studio-doctor[.exe]`. Direct downloads on macOS and Linux need `chmod +x` first — HTTP clients do not preserve the executable mode.
 
 When the repository has Apple signing secrets, the macOS binaries are signed with Developer ID (hardened runtime, secure timestamp) and submitted for notarization before publishing: `MACOS_CERT_P12` (base64 PKCS#12), `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`. Without them the workflow still publishes unsigned binaries. A bare Mach-O cannot have a notarization ticket stapled, so Gatekeeper validates a quarantined download online at first launch; Cherry Studio re-signs the binary inside the app bundle anyway, so this mainly covers standalone use.
 
