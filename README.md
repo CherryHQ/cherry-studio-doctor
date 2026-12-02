@@ -59,7 +59,7 @@ CI runs the same commands on every push and pull request, plus a build matrix fo
 Push a version tag; the release workflow tests, cross-compiles, and publishes raw binaries with a SHA-256 checksum file.
 
 ```sh
-git tag v0.1.0
+git tag v0.1.1
 git push origin v0.1.0
 ```
 
