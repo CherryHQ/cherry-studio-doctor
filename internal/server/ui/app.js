@@ -99,7 +99,8 @@
       phase: '阶段',
       requestFailed: '请求失败',
       authFailed: '访问令牌无效，请从 Doctor 启动时输出的链接重新打开页面。',
-      quitDone: 'Doctor 服务已关闭，可以关闭此页面。',
+      closedTitle: 'Doctor 服务已关闭',
+      closedDesc: '此页面已停止更新，可以直接关闭。',
       issueCategories: {
         'database-missing': '数据库不存在',
         'database-empty': '数据库为空文件',
@@ -238,7 +239,8 @@
       phase: 'Phase',
       requestFailed: 'Request failed',
       authFailed: 'Invalid access token. Reopen the page from the URL printed when Doctor started.',
-      quitDone: 'Doctor service stopped. You can close this page.',
+      closedTitle: 'Doctor service stopped',
+      closedDesc: 'This page is no longer live and can be closed.',
       issueCategories: {
         'database-missing': 'Database is missing',
         'database-empty': 'Database is empty',
@@ -307,6 +309,7 @@
   let toastTimer = null
   let viewStep = null
   let lastPhase = ''
+  let shuttingDown = false
 
   const el = (id) => document.getElementById(id)
   const t = (key) => (I18N[locale] && I18N[locale][key]) || I18N.en[key] || key
@@ -433,7 +436,7 @@
   }
 
   function render() {
-    if (!state) return
+    if (!state || shuttingDown) return
     const phase = phaseOf(state)
     if (phase !== lastPhase) {
       // Keep the model step on screen after validation so the user advances manually.
@@ -845,11 +848,25 @@
     if (!confirm(t('quitConfirm'))) return
     try {
       await api('/api/quit', { method: 'POST', body: '{}' })
-      toast(t('quitDone'))
-      setConnection('offline')
+      showServiceClosed()
+      window.close()
     } catch (error) {
       toast(error.message)
     }
+  }
+
+  function showServiceClosed() {
+    if (shuttingDown) return
+    shuttingDown = true
+    if (streamAbort) streamAbort.abort()
+    setConnection('offline')
+    document.querySelector('.shell').classList.add('no-rail')
+    el('steps').innerHTML = ''
+    el('content').innerHTML = `<section class="card hero">
+      <div class="hero-icon">${ICONS.check}</div>
+      <h1>${esc(t('closedTitle'))}</h1>
+      <p>${esc(t('closedDesc'))}</p>
+    </section>`
   }
 
   function bind() {
