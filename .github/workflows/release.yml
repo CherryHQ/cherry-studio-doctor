@@ -150,7 +150,11 @@ jobs:
           for file in assets/cherry-studio-doctor-*; do
             case "$file" in
               *.exe) ;;
-              *) chmod +x "$file" ;;
+              *)
+                chmod +x "$file"
+                # HTTP downloads drop the executable mode; a tar archive restores it on extraction.
+                tar -czf "$file.tar.gz" -C assets "$(basename "$file")"
+                ;;
             esac
           done
           ls -l assets
