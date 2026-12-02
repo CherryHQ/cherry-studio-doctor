@@ -289,6 +289,11 @@ button:disabled {
   font-weight: 600;
 }
 
+.step-dot svg {
+  width: 15px;
+  height: 15px;
+}
+
 .step.done .step-dot {
   background: var(--foreground);
   border-color: var(--foreground);
@@ -708,6 +713,11 @@ button:disabled {
   background: var(--brand-subtle);
 }
 
+.badge.recommend svg {
+  width: 12px;
+  height: 12px;
+}
+
 .mode-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -736,6 +746,13 @@ button:disabled {
   gap: 7px;
   font-size: 13px;
   font-weight: 550;
+}
+
+.mode-title .badge {
+  justify-content: center;
+  width: 19px;
+  padding: 0;
+  border-radius: 50%;
 }
 
 .mode-desc {
