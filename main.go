@@ -37,6 +37,7 @@ type options struct {
 	skipRelaunch  bool
 	keepBackup    bool
 	open          bool
+	noOpen        bool
 	headless      bool
 	acceptRisk    string
 	json          bool
@@ -143,7 +144,8 @@ func parse(args []string) (options, error) {
 	set.BoolVar(&opts.skipBootCheck, "skip-boot-check", false, "skip the startup probe (launched from a startup failure)")
 	set.BoolVar(&opts.skipRelaunch, "skip-relaunch", false, "do not relaunch Cherry Studio during verification")
 	set.BoolVar(&opts.keepBackup, "keep-backup", false, "keep the backup archive after cleanup")
-	set.BoolVar(&opts.open, "open", false, "open the repair UI in the default browser")
+	set.BoolVar(&opts.open, "open", true, "open the repair UI in a browser (default)")
+	set.BoolVar(&opts.noOpen, "no-open", false, "do not open a browser")
 	set.BoolVar(&opts.headless, "headless", false, "run without the HTTP UI (requires --accept-risk)")
 	set.StringVar(&opts.acceptRisk, "accept-risk", "", `exact confirmation phrase: "我已知晓" or "I understand"`)
 	set.BoolVar(&opts.json, "json", false, "print the final state as JSON")
@@ -175,7 +177,7 @@ func serve(current *session.Session, opts options) error {
 	fmt.Printf("Cherry Studio Doctor %s\n", version)
 	fmt.Printf("UI: %s\n", url)
 	fmt.Printf("Session: %s\n", opts.workDir)
-	if opts.open {
+	if opts.open && !opts.noOpen {
 		openBrowser(url)
 	}
 
@@ -276,6 +278,9 @@ func waitForParent(pid int, limit time.Duration) {
 }
 
 func openBrowser(url string) {
+	if openAppWindow(url) {
+		return
+	}
 	var command *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
@@ -286,6 +291,57 @@ func openBrowser(url string) {
 		command = exec.Command("xdg-open", url)
 	}
 	_ = command.Start()
+}
+
+// openAppWindow opens a Chromium app window: a plain tab cannot close itself
+// on request, while an app window can close when the service stops. The
+// dedicated profile keeps the launch reliable while Chrome is already running.
+func openAppWindow(url string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	if runtime.GOOS == "darwin" {
+		for _, app := range []string{"Google Chrome", "Microsoft Edge", "Chromium"} {
+			profile, ok := browserProfile(home, app)
+			if !ok {
+				continue
+			}
+			args := append([]string{"-na", app, "--args"}, appArgs(url, profile)...)
+			if exec.Command("open", args...).Run() == nil {
+				return true
+			}
+		}
+		return false
+	}
+	browsers := []string{"google-chrome", "chromium", "chromium-browser", "microsoft-edge"}
+	if runtime.GOOS == "windows" {
+		browsers = []string{"chrome.exe", "msedge.exe"}
+	}
+	for _, name := range browsers {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		profile, ok := browserProfile(home, name)
+		if !ok {
+			continue
+		}
+		if exec.Command(path, appArgs(url, profile)...).Start() == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func appArgs(url, profile string) []string {
+	return []string{"--app=" + url, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check"}
+}
+
+func browserProfile(home, browser string) (string, bool) {
+	name := strings.ReplaceAll(strings.ToLower(strings.TrimSuffix(browser, ".exe")), " ", "-")
+	path := filepath.Join(home, ".cherrystudio", "doctor", "browser-"+name)
+	return path, os.MkdirAll(path, 0o700) == nil
 }
 
 func envMap() map[string]string {
@@ -330,7 +386,8 @@ Flags:
   --skip-boot-check       Skip the startup probe (launched from a startup failure)
   --skip-relaunch         Do not relaunch the app during verification
   --keep-backup           Keep the backup after cleanup
-  --open                  Open the UI in the default browser
+  --open                  Open the UI in a browser (default)
+  --no-open               Do not open a browser
   --headless              Run without the UI (requires --accept-risk)
   --accept-risk <phrase>  "我已知晓" or "I understand"
   --json                  Print the final state as JSON in run mode
