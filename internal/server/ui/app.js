@@ -397,13 +397,11 @@
     switch (phase) {
       case 'init':
       case 'diagnosing':
-        return 'diagnose'
       case 'validating':
-        return 'model'
-      case 'healthy':
-        return 'diagnose'
       case 'ready':
-        return 'confirm'
+      case 'healthy':
+        // Model checks run with the diagnosis; the user advances on request.
+        return 'diagnose'
       case 'backing-up':
         return 'backup'
       case 'repairing':
@@ -439,8 +437,7 @@
     if (!state || shuttingDown) return
     const phase = phaseOf(state)
     if (phase !== lastPhase) {
-      // Keep the model step on screen after validation so the user advances manually.
-      viewStep = lastPhase === 'validating' && phase === 'ready' ? 'model' : null
+      viewStep = null
       lastPhase = phase
     }
     const existingRisk = el('riskInput')
