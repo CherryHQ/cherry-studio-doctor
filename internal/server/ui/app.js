@@ -542,9 +542,7 @@
   }
 
   function visibleSteps(snapshot) {
-    if (phaseOf(snapshot) === 'healthy') {
-      return (snapshot.steps || []).filter((step) => step.id === 'diagnose')
-    }
+    if (phaseOf(snapshot) === 'healthy') return []
     const started =
       ['backing-up', 'repairing', 'verifying', 'succeeded', 'failed', 'rolled-back'].includes(phaseOf(snapshot)) ||
       Boolean(snapshot.backup)
@@ -565,6 +563,7 @@
 
   function renderSteps() {
     const steps = visibleSteps(state)
+    document.querySelector('.shell').classList.toggle('no-rail', steps.length === 0)
     const labels = t('steps')
     const view = activeView()
     const navigable = !isBusy(state)
@@ -598,11 +597,18 @@
         </div>`
       })
       .join('')
+    const busy = isBusy(state)
+    const latest = (state.activity || []).at(-1)
+    const progress =
+      busy && latest?.summary
+        ? `<div class="progress-line" role="status"><span class="spinner"></span><span>${esc(latest.summary)}</span></div>`
+        : ''
     return `<section class="card">
       <div class="card-head">
         <div><h2 class="card-title">${esc(t('findingsTitle'))}</h2><p class="card-desc">${esc(t('findingsDesc'))}</p></div>
         <span class="badge ${state.findings.some((f) => f.severity === 'error') ? 'fail' : 'ok'}">${esc(t('phases')[phaseOf(state)] || '')}</span>
       </div>
+      ${progress}
       <div class="findings">${items || `<div class="empty">${esc(t('noFindings'))}</div>`}</div>
     </section>`
   }

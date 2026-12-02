@@ -576,6 +576,7 @@ func (s *Session) startupCheck() (bool, string) {
 	if s.cfg.BootCheckSeconds <= 0 || s.cfg.SkipBootCheck {
 		return false, ""
 	}
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Checking whether Cherry Studio starts", "正在检查 Cherry Studio 能否正常启动")})
 	if verify.IsAlive("", 0) {
 		return true, s.text("Cherry Studio is already running.", "Cherry Studio 正在运行。")
 	}
