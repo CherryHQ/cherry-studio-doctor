@@ -545,7 +545,6 @@
   }
 
   function visibleSteps(snapshot) {
-    if (phaseOf(snapshot) === 'healthy') return []
     const started =
       ['backing-up', 'repairing', 'verifying', 'succeeded', 'failed', 'rolled-back'].includes(phaseOf(snapshot)) ||
       Boolean(snapshot.backup)
@@ -566,7 +565,6 @@
 
   function renderSteps() {
     const steps = visibleSteps(state)
-    document.querySelector('.shell').classList.toggle('no-rail', steps.length === 0)
     const labels = t('steps')
     const view = activeView()
     const navigable = !isBusy(state)
@@ -908,9 +906,10 @@
         try {
           await api('/api/prepare', { method: 'POST', body: JSON.stringify({ force: true }) })
         } catch (error) {
+          toast(error.message)
+        } finally {
           busyAction = ''
           render()
-          toast(error.message)
         }
       })
     }
@@ -923,9 +922,10 @@
         try {
           await api('/api/prepare', { method: 'POST', body: '{}' })
         } catch (error) {
+          toast(error.message)
+        } finally {
           busyAction = ''
           render()
-          toast(error.message)
         }
       })
     }
