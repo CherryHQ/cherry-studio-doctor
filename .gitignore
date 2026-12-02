@@ -1,0 +1,9 @@
+# Build output
+dist/
+cherry-studio-doctor
+cherry-studio-doctor.exe
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

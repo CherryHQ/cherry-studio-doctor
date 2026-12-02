@@ -1,0 +1,77 @@
+# Cherry Studio Doctor
+
+Repair service for a Cherry Studio installation that cannot start. It runs outside Electron as one self-contained Go binary: it diagnoses the data directory, creates a verified backup, asks a model already configured in the app for the smallest safe fix, applies it in a sandbox, verifies the app restarts, and rolls back on failure. The repair runs behind a local web UI served from the same binary.
+
+The user-facing guide is [docs/repair-guide.md](docs/repair-guide.md) (English) and [docs/repair-guide.zh.md](docs/repair-guide.zh.md).
+
+The Cherry Studio app ships prebuilt binaries from this repository's [Releases](https://github.com/CherryHQ/cherry-studio-doctor/releases) and launches them from its `resources/doctor` directory.
+
+## Layout
+
+```
+main.go               serve (default) | run
+internal/
+  preflight/          user data discovery, diagnosis, fingerprints
+  backup/ archive/    snapshot, verify, restore
+  ledger/             state machine, atomic persistence
+  providers/          DB discovery, registry, ranking, validation
+  agent/              in-process tool-calling repair loop
+  verify/             relaunch, liveness, log scan
+  report/ redact/     markdown report and secret redaction
+  server/             loopback HTTP, token, SSE, embedded UI
+docs/                 bilingual repair guide
+```
+
+## What it does
+
+1. Locates the user data directory (flag, portable install, `~/.cherrystudio/boot-config.json`, platform default) and the SQLite database.
+2. Runs a read-only preflight: `quick_check`, migration table, restore journal, fatal log entries, writability, free space.
+3. Reads enabled providers, API keys, models, and endpoint overrides from the database; resolves missing base URLs from the embedded provider registry and ranks candidates.
+4. Validates the selected model by forcing a `report_ready` tool call, trying a bounded candidate chain. A model that cannot call tools is unusable for repair.
+5. Creates a verified archive before anything changes (`full`, `db`, or `minimal`), records its SHA-256 in a ledger, and waits for the typed risk confirmation.
+6. Runs the repair agent in-process. Its tools read the user data and edit a sandbox copy of the database and files; `commit_fix` applies the tested result to live data only after `quick_check` passes.
+7. Relaunches Cherry Studio and requires it to stay alive without new fatal log entries. On failure, restores the backup (or a quarantine copy when the live database changed since preflight) and marks the ledger `rolled_back`.
+
+There is no shell tool and nothing is downloaded at repair time.
+
+## Build
+
+The `go` directive in `go.mod` pins the toolchain. Builds set `CGO_ENABLED=0`; SQLite comes from the pure-Go `modernc.org/sqlite` driver, so no C toolchain is needed.
+
+```sh
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o dist/cherry-studio-doctor .
+```
+
+Cross-compile with `GOOS`/`GOARCH` (`darwin`, `linux`, `windows` × `arm64`, `amd64`).
+
+## Test
+
+```sh
+gofmt -l .
+go vet ./...
+go test ./...
+```
+
+CI runs the same commands on every push and pull request, plus a build matrix for all release targets.
+
+## Release
+
+Push a version tag; the release workflow tests, cross-compiles, and publishes raw binaries with a SHA-256 checksum file.
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Assets are named `cherry-studio-doctor-<goos>-<goarch>[.exe]` plus `checksums.txt`. The app downloads the asset for its platform, verifies the checksum, and stages it as `cherry-studio-doctor[.exe]`.
+
+## Security notes
+
+- The server binds `127.0.0.1` on an ephemeral port. Every API request requires a 32-byte token delivered in the URL fragment and sent as `Authorization: Bearer`; the server checks `Host`/`Origin`, sends no CORS headers, never logs the token, and serves the embedded UI under a strict CSP.
+- The agent has no shell. File and SQL tools are confined to the user data directory and a sandbox copy; the live database changes only through `commit_fix` after `quick_check`. Paths are canonicalized and SQL is single-statement.
+- API keys are read from the database and never sent to the model; they are redacted from the trace, report, logs, and UI. `agent-trace.jsonl` is written `0600`.
+- The verified backup is the recovery boundary. Files created outside the backed-up scope cannot be restored.
+
+## License
+
+[AGPL-3.0](LICENSE)

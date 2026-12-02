@@ -1,0 +1,1071 @@
+;(() => {
+  const I18N = {
+    zh: {
+      brandSub: '本地修复服务',
+      connecting: '连接中',
+      connected: '已连接',
+      disconnected: '已断开',
+      menu: '菜单',
+      quit: '关闭 Doctor 服务',
+      quitConfirm: '关闭后此页面将无法继续使用。确定关闭？',
+      steps: { diagnose: '诊断', model: '模型', confirm: '确认', backup: '备份', repair: '修复', verify: '验证' },
+      startTitle: '修复 Cherry Studio 启动失败',
+      startBody:
+        'Doctor 会在本机检查数据库、日志与启动配置，并调用你已配置的模型给出最小修复。所有操作可撤销，修复前会先创建备份。',
+      start: '开始诊断',
+      startNote: 'Doctor 在本机运行，API Key 不会离开这台电脑，也不会写入报告。',
+      findingsTitle: '诊断结果',
+      findingsDesc: '以下问题来自数据库、恢复日志与近期错误日志的只读检查。',
+      noFindings: '没有发现明显问题。',
+      modelTitle: '修复模型',
+      modelDesc:
+        'Doctor 会加载每个已启用服务商的模型列表，按规则排序并验证工具调用能力，自动选择第一个可用的模型；你也可以手动切换到其他模型。',
+      recommend: '推荐',
+      validated: '已验证',
+      failed: '不可用',
+      unvalidated: '未检测',
+      test: '检测',
+      testing: '检测中',
+      price: '价格',
+      context: '上下文',
+      noCandidates: '没有找到可用的模型供应商与 API Key。请先在 Cherry Studio 中配置一个模型。',
+      backupTitle: '备份范围',
+      backupDesc: '选择修复前要保留的数据范围。',
+      modeFull: '完整备份',
+      modeFullDesc: '数据、运行时、最近日志与启动配置',
+      modeDb: '标准备份',
+      modeDbDesc: '数据库、启动配置与最近日志',
+      modeMinimal: '仅数据库',
+      modeMinimalDesc: '只包含数据库快照，恢复选项更少',
+      riskTitle: '风险确认',
+      riskDesc: '修复会修改数据库。请确认你理解风险，然后开始修复。',
+      riskScope: '修复会写入数据库。若验证失败，Doctor 会自动回滚到上面的备份。',
+      riskLabel: '输入 {phrase} 以确认继续',
+      startRepair: '开始修复',
+      mismatch: '确认文字不匹配',
+      prevStep: '上一步',
+      nextStep: '下一步',
+      progressTitle: '正在修复',
+      progressDesc: '修复过程会自动校验并保护数据，失败时会自动恢复，你只需要等待结果。',
+      activityEmpty: '等待开始…',
+      resultOk: '修复成功',
+      resultOkDetail: 'Cherry Studio 已通过启动验证，修复结果已写入数据库。',
+      resultBad: '修复未完成',
+      resultBadDetail: 'Doctor 未通过验证，已尝试回滚。你可以查看报告或手动回滚。',
+      resultRolled: '已回滚',
+      resultRolledDetail: '数据库已恢复到修复前的备份。',
+      summary: '模型结论',
+      details: '技术详情',
+      moreModels: '更多服务商模型（{count}）',
+      activityWork: '正在处理',
+      activityFailed: '未完成',
+      modelOk: '模型检测通过',
+      modelBad: '模型不可用',
+      activityError: '修复过程遇到问题',
+      modelReasons: {
+        auth: '密钥无效或没有模型权限',
+        timeout: '连接超时',
+        empty: '模型没有返回有效内容',
+        missing: '服务商没有提供这个模型',
+        tool: '模型不支持所需的工具调用',
+        generic: '未通过可用性检测'
+      },
+      activityTitle: '诊断与模型检测',
+      activityDesc: '诊断过程只读取数据；检测模型时不会修改任何文件。',
+      activitySteps: {
+        list_files: '已检查数据目录',
+        read_file: '已读取配置文件',
+        search_logs: '已分析启动日志',
+        sqlite_read: '已核对数据库内容',
+        sqlite_exec: '已修正数据库记录',
+        write_sandbox_file: '已准备修复脚本',
+        commit_fix: '修复已写入数据库',
+        finish: '已总结修复结果'
+      },
+      report: '下载报告',
+      rollback: '回滚到备份',
+      rollbackConfirm: '将用修复前的备份覆盖当前数据库，并隔离当前文件。继续？',
+      cleanup: '清理文件',
+      cleanupKeep: '保留备份文件',
+      cleanupConfirm: '清理沙箱与临时文件？',
+      cleanupDone: '清理完成',
+      database: '数据库',
+      backupArchive: '备份文件',
+      sha: 'SHA-256',
+      modelUsed: '使用模型',
+      phase: '阶段',
+      requestFailed: '请求失败',
+      authFailed: '访问令牌无效，请从 Doctor 启动时输出的链接重新打开页面。',
+      quitDone: 'Doctor 服务已关闭，可以关闭此页面。',
+      issueCategories: {
+        'database-missing': '数据库不存在',
+        'database-empty': '数据库为空文件',
+        'wal-orphan': '孤立的 WAL 日志',
+        'database-corrupt': '数据库完整性检查失败',
+        'database-integrity': '数据库完整性检查通过',
+        migrations: '迁移记录',
+        'migration-drift': '迁移表缺失',
+        'database-unopenable': '数据库无法打开',
+        'restore-journal': '未完成的恢复日志',
+        'logs-fatal': '日志中的致命错误',
+        'data-unwritable': '数据目录不可写',
+        'disk-space': '磁盘空间不足',
+        'no-issues': '未发现明显问题'
+      },
+      phases: {
+        init: '等待开始',
+        diagnosing: '正在诊断',
+        validating: '正在验证模型',
+        ready: '可以开始修复',
+        'backing-up': '正在备份',
+        repairing: '正在修复',
+        verifying: '正在验证启动',
+        succeeded: '修复成功',
+        failed: '修复失败',
+        'rolled-back': '已回滚'
+      }
+    },
+    en: {
+      brandSub: 'Local repair service',
+      connecting: 'Connecting',
+      connected: 'Connected',
+      disconnected: 'Disconnected',
+      menu: 'Menu',
+      quit: 'Stop Doctor service',
+      quitConfirm: 'The page stops working after you stop the service. Continue?',
+      steps: {
+        diagnose: 'Diagnose',
+        model: 'Model',
+        confirm: 'Confirm',
+        backup: 'Backup',
+        repair: 'Repair',
+        verify: 'Verify'
+      },
+      startTitle: 'Repair a Cherry Studio startup failure',
+      startBody:
+        'Doctor inspects the database, logs, and boot configuration on this machine, then asks one of your configured models for the smallest safe fix. Every change can be rolled back, and a backup is created first.',
+      start: 'Start diagnosis',
+      startNote: 'Doctor runs locally. API keys never leave this machine and are never written to the report.',
+      findingsTitle: 'Findings',
+      findingsDesc: 'Read-only checks against the database, restore journal, and recent error logs.',
+      noFindings: 'No obvious problems were found.',
+      modelTitle: 'Repair model',
+      modelDesc:
+        "Doctor loads each enabled provider's model list, ranks them, validates tool calling, and picks the first working model automatically. You can still switch manually.",
+      recommend: 'Recommended',
+      validated: 'Validated',
+      failed: 'Unavailable',
+      unvalidated: 'Not tested',
+      test: 'Test',
+      testing: 'Testing',
+      price: 'Price',
+      context: 'Context',
+      noCandidates: 'No enabled provider with an API key was found. Configure a model in Cherry Studio first.',
+      backupTitle: 'Backup scope',
+      backupDesc: 'Choose how much data to preserve before the repair.',
+      modeFull: 'Full backup',
+      modeFullDesc: 'Data, runtime, recent logs, and boot configuration',
+      modeDb: 'Standard backup',
+      modeDbDesc: 'Database, boot configuration, and recent logs',
+      modeMinimal: 'Database only',
+      modeMinimalDesc: 'A database snapshot with fewer recovery options',
+      riskTitle: 'Risk confirmation',
+      riskDesc: 'The repair writes to the database. Confirm that you understand the risk, then start the repair.',
+      riskScope:
+        'The repair writes to the database. If verification fails, Doctor rolls back to the backup above automatically.',
+      riskLabel: 'Type {phrase} to continue',
+      startRepair: 'Start repair',
+      mismatch: 'The confirmation text does not match',
+      prevStep: 'Back',
+      nextStep: 'Next',
+      progressTitle: 'Repair in progress',
+      progressDesc:
+        'Doctor validates every change and restores the backup automatically if anything fails, so you can just wait for the result.',
+      activityEmpty: 'Waiting to start…',
+      resultOk: 'Repair succeeded',
+      resultOkDetail: 'Cherry Studio passed the startup check, and the fix is now in the database.',
+      resultBad: 'Repair did not finish',
+      resultBadDetail:
+        'Doctor did not pass verification and attempted a rollback. Review the report or roll back manually.',
+      resultRolled: 'Rolled back',
+      resultRolledDetail: 'The database was restored from the pre-repair backup.',
+      summary: 'Model summary',
+      details: 'Technical details',
+      moreModels: 'More provider models ({count})',
+      activityWork: 'Working',
+      activityFailed: 'did not complete',
+      modelOk: 'Model available',
+      modelBad: 'Model unavailable',
+      activityError: 'The repair ran into a problem',
+      modelReasons: {
+        auth: 'API key rejected or the model is not permitted',
+        timeout: 'Connection timed out',
+        empty: 'The model returned an empty reply',
+        missing: 'The provider does not offer this model',
+        tool: 'The model cannot call tools',
+        generic: 'Failed the availability check'
+      },
+      activityTitle: 'Diagnosis and model check',
+      activityDesc: 'Diagnosis only reads data, and model checks do not modify any files.',
+      activitySteps: {
+        list_files: 'Checked the data directory',
+        read_file: 'Read the configuration files',
+        search_logs: 'Analyzed the startup logs',
+        sqlite_read: 'Inspected the database contents',
+        sqlite_exec: 'Corrected the database records',
+        write_sandbox_file: 'Prepared the repair script',
+        commit_fix: 'Applied the fix to the database',
+        finish: 'Wrapped up the repair'
+      },
+      report: 'Download report',
+      rollback: 'Roll back to backup',
+      rollbackConfirm:
+        'Overwrite the current database with the pre-repair backup and quarantine the current files. Continue?',
+      cleanup: 'Clean up files',
+      cleanupKeep: 'Keep the backup archive',
+      cleanupConfirm: 'Remove the sandbox and temporary files?',
+      cleanupDone: 'Cleanup complete',
+      database: 'Database',
+      backupArchive: 'Backup archive',
+      sha: 'SHA-256',
+      modelUsed: 'Model',
+      phase: 'Phase',
+      requestFailed: 'Request failed',
+      authFailed: 'Invalid access token. Reopen the page from the URL printed when Doctor started.',
+      quitDone: 'Doctor service stopped. You can close this page.',
+      issueCategories: {
+        'database-missing': 'Database is missing',
+        'database-empty': 'Database is empty',
+        'wal-orphan': 'Orphaned WAL journal',
+        'database-corrupt': 'Database integrity check failed',
+        'database-integrity': 'Database integrity check passed',
+        migrations: 'Migration records',
+        'migration-drift': 'Migration table is missing',
+        'database-unopenable': 'Database cannot be opened',
+        'restore-journal': 'Unfinished restore journal',
+        'logs-fatal': 'Fatal error in logs',
+        'data-unwritable': 'Data directory is not writable',
+        'disk-space': 'Low disk space',
+        'no-issues': 'No obvious problems'
+      },
+      phases: {
+        init: 'Waiting to start',
+        diagnosing: 'Diagnosing',
+        validating: 'Validating models',
+        ready: 'Ready to repair',
+        'backing-up': 'Creating backup',
+        repairing: 'Repairing',
+        verifying: 'Verifying startup',
+        succeeded: 'Repair succeeded',
+        failed: 'Repair failed',
+        'rolled-back': 'Rolled back'
+      }
+    }
+  }
+
+  const ICONS = {
+    check:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>',
+    alert:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 17h.01"/></svg>',
+    info: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>',
+    tool: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 105.4 5.4l-9 9A2.8 2.8 0 117 16.7l9-9z"/></svg>',
+    spark:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg>',
+    cpu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>',
+    archive:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 001 1h12a1 1 0 001-1V8M10 12h4"/></svg>',
+    x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+    flag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 4h11l-1.5 4L16 12H5"/></svg>',
+    dot: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="3"/></svg>'
+  }
+
+  const params = new URLSearchParams((location.hash || '').replace(/^#/, ''))
+  const hashToken = params.get('token')
+  if (hashToken) {
+    sessionStorage.setItem('doctor.token', hashToken)
+    history.replaceState(null, '', location.pathname + location.search)
+  }
+  const token = hashToken || sessionStorage.getItem('doctor.token') || ''
+  const storedLocale = localStorage.getItem('doctor.locale')
+  let locale =
+    storedLocale === 'zh' || storedLocale === 'en'
+      ? storedLocale
+      : (navigator.language || '').toLowerCase().startsWith('zh')
+        ? 'zh'
+        : 'en'
+  let state = null
+  let localSelected = ''
+  let busyAction = ''
+  let streamAbort = null
+  let toastTimer = null
+  let viewStep = null
+  let lastPhase = ''
+
+  const el = (id) => document.getElementById(id)
+  const t = (key) => (I18N[locale] && I18N[locale][key]) || I18N.en[key] || key
+
+  function plainText(value) {
+    return String(value ?? '')
+      .replace(/\*\*(.+?)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+  }
+
+  function esc(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+  }
+
+  function toast(message) {
+    const node = el('toast')
+    node.textContent = message
+    node.classList.add('show')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => node.classList.remove('show'), 4200)
+  }
+
+  async function api(path, options = {}) {
+    const response = await fetch(path, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        ...options.headers
+      }
+    })
+    if (response.status === 401) {
+      toast(t('authFailed'))
+      throw new Error(t('authFailed'))
+    }
+    const text = await response.text()
+    let payload = null
+    try {
+      payload = text ? JSON.parse(text) : null
+    } catch {
+      payload = null
+    }
+    if (!response.ok) {
+      throw new Error((payload && payload.error) || text || t('requestFailed'))
+    }
+    return payload
+  }
+
+  function setConnection(status) {
+    const node = el('conn')
+    node.classList.remove('online', 'offline')
+    if (status === 'online') node.classList.add('online')
+    if (status === 'offline') node.classList.add('offline')
+    node.querySelector('span:last-child').textContent =
+      status === 'online' ? t('connected') : status === 'offline' ? t('disconnected') : t('connecting')
+  }
+
+  function applyLocale() {
+    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en'
+    document.querySelectorAll('[data-i18n]').forEach((node) => {
+      node.textContent = t(node.dataset.i18n)
+    })
+    document.querySelectorAll('[data-locale]').forEach((node) => {
+      node.classList.toggle('active', node.dataset.locale === locale)
+    })
+    el('quitButton').textContent = t('quit')
+    el('menuButton').setAttribute('aria-label', t('menu'))
+    el('menuButton').setAttribute('title', t('menu'))
+  }
+
+  function phrase() {
+    return locale === 'zh' ? '我已知晓' : 'I understand'
+  }
+
+  function phaseOf(snapshot) {
+    return snapshot?.phase || 'init'
+  }
+
+  function stepForPhase(phase) {
+    switch (phase) {
+      case 'init':
+      case 'diagnosing':
+        return 'diagnose'
+      case 'validating':
+        return 'model'
+      case 'ready':
+        return 'confirm'
+      case 'backing-up':
+        return 'backup'
+      case 'repairing':
+        return 'repair'
+      case 'verifying':
+      case 'succeeded':
+      case 'failed':
+      case 'rolled-back':
+        return 'verify'
+      default:
+        return 'diagnose'
+    }
+  }
+
+  function activeView() {
+    return viewStep || stepForPhase(phaseOf(state))
+  }
+
+  function isBusy(snapshot) {
+    return ['diagnosing', 'validating', 'backing-up', 'repairing', 'verifying'].includes(phaseOf(snapshot))
+  }
+
+  function selectedLabel(snapshot) {
+    if (!snapshot) return ''
+    if (localSelected) return localSelected
+    if (snapshot.selected) return snapshot.selected
+    if (snapshot.recommended) return snapshot.recommended
+    const first = (snapshot.candidates || []).find((candidate) => candidate.status === 'ok')
+    return first ? first.label : ''
+  }
+
+  function render() {
+    if (!state) return
+    const phase = phaseOf(state)
+    if (phase !== lastPhase) {
+      lastPhase = phase
+      viewStep = null
+    }
+    const existingRisk = el('riskInput')
+    const riskValue = existingRisk ? existingRisk.value : ''
+    const riskFocused = existingRisk && document.activeElement === existingRisk
+    renderSteps()
+    const content = el('content')
+    const view = activeView()
+    const blocks = []
+
+    switch (view) {
+      case 'diagnose':
+        blocks.push(phase === 'init' ? hero() : state.findings?.length ? findingsCard() : activityCard())
+        break
+      case 'model':
+        blocks.push(state.candidates?.length ? modelCard() : activityCard())
+        break
+      case 'confirm':
+        if (!state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
+          blocks.push(backupCard())
+          blocks.push(riskCard())
+        } else {
+          blocks.push(activityCard())
+        }
+        break
+      case 'backup':
+      case 'repair':
+        blocks.push(activityCard())
+        break
+      case 'verify':
+        blocks.push(
+          ['succeeded', 'failed', 'rolled-back'].includes(phase) && state.backup ? resultCard() : activityCard()
+        )
+        break
+    }
+
+    if (!isBusy(state) && reachedSteps().length > 1) {
+      blocks.push(`<div class="step-nav">
+        <button class="button secondary" id="prevStep" ${stepNeighbor(-1) ? '' : 'disabled'}>${esc(t('prevStep'))}</button>
+        <button class="button secondary" id="nextStep" ${stepNeighbor(1) ? '' : 'disabled'}>${esc(t('nextStep'))}</button>
+      </div>`)
+    }
+
+    content.innerHTML = blocks.join('')
+    bind()
+    const restored = el('riskInput')
+    if (restored && riskValue) {
+      restored.value = riskValue
+      restored.dispatchEvent(new Event('input'))
+      if (riskFocused) restored.focus()
+    }
+    applyLocale()
+  }
+
+  function hero() {
+    return `<section class="card hero">
+      <div class="hero-icon"><img src="/logo.png" alt="" /></div>
+      <h1>${esc(t('startTitle'))}</h1>
+      <p>${esc(t('startBody'))}</p>
+      <div class="actions">
+        <button class="button" id="prepareButton" ${busyAction === 'prepare' ? 'disabled' : ''}>
+          ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}
+          ${esc(t('start'))}
+        </button>
+      </div>
+      <div class="hero-note">${ICONS.info}<span>${esc(t('startNote'))}</span></div>
+    </section>`
+  }
+
+  function visibleSteps(snapshot) {
+    const started =
+      ['backing-up', 'repairing', 'verifying', 'succeeded', 'failed', 'rolled-back'].includes(phaseOf(snapshot)) ||
+      Boolean(snapshot.backup)
+    return (snapshot.steps || []).filter((step) => started || !['repair', 'verify'].includes(step.id))
+  }
+
+  function reachedSteps() {
+    return visibleSteps(state).filter((step) => step.status !== 'pending')
+  }
+
+  function stepNeighbor(direction) {
+    const reached = reachedSteps()
+    const index = reached.findIndex((step) => step.id === activeView())
+    if (index < 0) return ''
+    const target = reached[index + direction]
+    return target ? target.id : ''
+  }
+
+  function renderSteps() {
+    const steps = visibleSteps(state)
+    const labels = t('steps')
+    const view = activeView()
+    const navigable = !isBusy(state)
+    el('steps').innerHTML = steps
+      .map((step, index) => {
+        const status = step.status || 'pending'
+        const canOpen = navigable && status !== 'pending'
+        return `<li class="step ${status} ${canOpen ? 'nav' : ''} ${view === step.id ? 'viewing' : ''}" data-step="${esc(step.id)}">
+          <span class="step-dot">${status === 'done' ? ICONS.check : index + 1}</span>
+          <span class="step-label">${esc(labels[step.id] || step.id)}</span>
+        </li>`
+      })
+      .join('')
+  }
+
+  function findingTitle(finding) {
+    const categories = t('issueCategories') || {}
+    return categories[finding.category] || finding.category
+  }
+
+  function findingsCard() {
+    const items = state.findings
+      .map((finding) => {
+        const icon = finding.severity === 'error' ? ICONS.x : finding.severity === 'warning' ? ICONS.alert : ICONS.info
+        return `<div class="finding ${esc(finding.severity)}">
+          <span class="finding-icon">${icon}</span>
+          <div class="finding-body">
+            <div class="finding-title">${esc(findingTitle(finding))}</div>
+            <div class="finding-detail">${esc(finding.summary)}${finding.evidence ? ` · ${esc(finding.evidence)}` : ''}</div>
+          </div>
+        </div>`
+      })
+      .join('')
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('findingsTitle'))}</h2><p class="card-desc">${esc(t('findingsDesc'))}</p></div>
+        <span class="badge ${state.findings.some((f) => f.severity === 'error') ? 'fail' : 'ok'}">${esc(t('phases')[phaseOf(state)] || '')}</span>
+      </div>
+      <div class="findings">${items || `<div class="empty">${esc(t('noFindings'))}</div>`}</div>
+    </section>`
+  }
+
+  function modelRow(candidate, selected) {
+    const badges = []
+    if (candidate.recommended) badges.push(`<span class="badge recommend">${esc(t('recommend'))}</span>`)
+    if (candidate.status === 'ok') badges.push(`<span class="badge ok">${esc(t('validated'))}</span>`)
+    if (candidate.status === 'failed') badges.push(`<span class="badge fail">${esc(t('failed'))}</span>`)
+    if (candidate.status === 'unvalidated') badges.push(`<span class="badge">${esc(t('unvalidated'))}</span>`)
+    const meta = [candidate.providerName || candidate.providerId]
+    if (candidate.contextWindow) meta.push(`${t('context')} ${Math.round(candidate.contextWindow / 1000)}k`)
+    if (typeof candidate.pricePerMillion === 'number')
+      meta.push(`${t('price')} ${candidate.pricePerMillion.toFixed(2)}/M`)
+    if (candidate.status === 'failed' && candidate.reason) meta.push(friendlyModelReason(candidate.reason))
+    const checked = candidate.label === selected ? 'checked' : ''
+    const testing = busyAction === `test:${candidate.label}`
+    return `<label class="model-row ${checked ? 'selected' : ''}">
+      <input type="radio" name="model" value="${esc(candidate.label)}" ${checked} />
+      <div class="model-main">
+        <div class="model-name">${esc(candidate.displayName)} <span class="badge">${esc(candidate.modelId)}</span>${badges.join('')}</div>
+        <div class="model-meta">${esc(meta.join(' · '))}</div>
+      </div>
+      <button type="button" class="button ghost small test-model" data-label="${esc(candidate.label)}" ${testing ? 'disabled' : ''}>
+        ${testing ? '<span class="spinner"></span>' : ''}${esc(testing ? t('testing') : t('test'))}
+      </button>
+    </label>`
+  }
+
+  function friendlyModelReason(reason) {
+    const value = (reason || '').toLowerCase()
+    const reasons = t('modelReasons')
+    if (/(401|403|unauthor|forbidden|invalid key|invalid api)/.test(value)) return reasons.auth
+    if (/(timeout|timed out|deadline)/.test(value)) return reasons.timeout
+    if (/(empty reply|empty response|empty content|no content)/.test(value)) return reasons.empty
+    if (/(404|not found|not_found|model_not_found)/.test(value)) return reasons.missing
+    if (/tool/.test(value)) return reasons.tool
+    return reasons.generic
+  }
+
+  function isExtraCandidate(candidate, selected) {
+    return (
+      candidate.discovered &&
+      !candidate.recommended &&
+      candidate.status === 'unvalidated' &&
+      candidate.label !== selected
+    )
+  }
+
+  function modelCard() {
+    const selected = selectedLabel(state)
+    const primary = state.candidates.filter((candidate) => !isExtraCandidate(candidate, selected))
+    const extra = state.candidates.filter((candidate) => isExtraCandidate(candidate, selected))
+    const rows = primary.map((candidate) => modelRow(candidate, selected)).join('')
+    const extraRows = extra.map((candidate) => modelRow(candidate, selected)).join('')
+    const more = extra.length
+      ? `<details class="model-more"><summary>${esc(t('moreModels').replace('{count}', String(extra.length)))}</summary><div class="model-list">${extraRows}</div></details>`
+      : ''
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('modelTitle'))}</h2><p class="card-desc">${esc(t('modelDesc'))}</p></div>
+      </div>
+      <div class="model-list">${rows || `<div class="empty">${esc(t('noCandidates'))}</div>`}</div>
+      ${more}
+    </section>`
+  }
+
+  function backupCard() {
+    const mode = state.backupMode || 'db'
+    const modes = [
+      ['full', t('modeFull'), t('modeFullDesc')],
+      ['db', t('modeDb'), t('modeDbDesc')],
+      ['minimal', t('modeMinimal'), t('modeMinimalDesc')]
+    ]
+      .map(
+        ([id, title, desc]) => `<button type="button" class="mode ${mode === id ? 'active' : ''}" data-mode="${id}">
+          <span class="mode-title"><span class="badge ${mode === id ? 'recommend' : ''}">${mode === id ? ICONS.check : ''}</span>${esc(title)}</span>
+          <span class="mode-desc">${esc(desc)}</span>
+        </button>`
+      )
+      .join('')
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('backupTitle'))}</h2><p class="card-desc">${esc(t('backupDesc'))}</p></div>
+      </div>
+      <div class="mode-grid">${modes}</div>
+    </section>`
+  }
+
+  function riskCard() {
+    const selected = selectedLabel(state)
+    const canStart = Boolean(selected) && !isBusy(state) && phaseOf(state) === 'ready'
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('riskTitle'))}</h2><p class="card-desc">${esc(t('riskDesc'))}</p></div>
+      </div>
+      <div class="risk">
+        <div class="risk-warning">${ICONS.alert}<span>${esc(t('riskScope'))}</span></div>
+        <div class="field">
+          <label for="riskInput">${esc(t('riskLabel').replace('{phrase}', phrase()))}</label>
+          <input id="riskInput" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(phrase())}" />
+          <span class="hint" id="riskHint"></span>
+        </div>
+        <div class="inline-actions">
+          <button class="button" id="startButton" ${canStart ? '' : 'disabled'}>
+            ${busyAction === 'start' ? '<span class="spinner"></span>' : ''}${esc(t('startRepair'))}
+          </button>
+        </div>
+      </div>
+    </section>`
+  }
+
+  function activityIcon(kind) {
+    switch (kind) {
+      case 'tool':
+        return ICONS.tool
+      case 'note':
+        return ICONS.spark
+      case 'model':
+        return ICONS.cpu
+      case 'backup':
+        return ICONS.archive
+      case 'finding':
+        return ICONS.alert
+      case 'error':
+        return ICONS.x
+      case 'result':
+        return ICONS.flag
+      case 'step':
+        return ICONS.check
+      default:
+        return ICONS.dot
+    }
+  }
+
+  function activityLabel(item) {
+    if (item.kind === 'tool') {
+      const steps = t('activitySteps') || {}
+      const label = item.name ? steps[item.name] || t('activityWork') : t('activityWork')
+      return item.ok === false ? `${label} · ${t('activityFailed')}` : label
+    }
+    if (item.kind === 'model') {
+      const label = item.ok ? t('modelOk') : t('modelBad')
+      return item.name ? `${label} · ${item.name}` : label
+    }
+    if (item.kind === 'error') return t('activityError')
+    if (item.kind === 'note' || item.kind === 'result' || item.text) return item.text || item.summary || ''
+    return item.summary || ''
+  }
+
+  function activityDetail(item) {
+    let raw = ''
+    if (item.kind === 'tool') raw = [item.name, item.summary].filter(Boolean).join(' · ')
+    else if (item.kind === 'model' || item.kind === 'error') raw = item.summary || ''
+    if (!raw) return ''
+    return `<details class="activity-detail"><summary>${esc(t('details'))}</summary><div>${esc(raw)}</div></details>`
+  }
+
+  function activityForView() {
+    const items = state.activity || []
+    const view = activeView()
+    if (view !== 'repair' && view !== 'verify') return items.slice(-160)
+    const start = items.findIndex(
+      (item) => item.kind === 'backup' || (item.kind === 'step' && /Using model|正在使用模型/.test(item.summary || ''))
+    )
+    return items.slice(start > 0 ? start : 0).slice(-160)
+  }
+
+  function activityCard() {
+    const items = activityForView()
+      .map((item) => {
+        const text = activityLabel(item)
+        const long = (item.kind === 'note' || item.kind === 'result') && text.length > 360
+        const body = long
+          ? `<details><summary>${esc(text.slice(0, 180))}…</summary><div>${esc(text)}</div></details>`
+          : esc(text)
+        const time = item.ts ? new Date(item.ts).toLocaleTimeString() : ''
+        return `<div class="activity-item ${esc(item.kind)} ${item.ok === false ? 'error' : ''}">
+          <span class="activity-icon">${activityIcon(item.kind)}</span>
+          <div class="activity-text" ${item.kind === 'note' ? 'style="white-space:pre-wrap"' : ''}>${body}${activityDetail(item)}</div>
+          <span class="activity-time">${esc(time)}</span>
+        </div>`
+      })
+      .join('')
+    const diagnosing = ['diagnose', 'model', 'confirm'].includes(activeView())
+    const title = diagnosing ? t('activityTitle') : t('progressTitle')
+    const desc = diagnosing ? t('activityDesc') : t('progressDesc')
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(title)}</h2><p class="card-desc">${esc(t('phases')[phaseOf(state)] || '')} · ${esc(desc)}</p></div>
+        ${isBusy(state) ? '<span class="spinner"></span>' : ''}
+      </div>
+      <div class="activity" id="activity">${items || `<div class="empty">${esc(t('activityEmpty'))}</div>`}</div>
+    </section>`
+  }
+
+  function resultCard() {
+    const phase = phaseOf(state)
+    const ok = phase === 'succeeded'
+    const rolled = phase === 'rolled-back'
+    const title = ok ? t('resultOk') : rolled ? t('resultRolled') : t('resultBad')
+    const detail = ok ? t('resultOkDetail') : rolled ? t('resultRolledDetail') : t('resultBadDetail')
+    const rows = []
+    if (state.modelRef) rows.push([t('modelUsed'), state.modelRef])
+    if (state.backup) {
+      rows.push([t('backupArchive'), state.backup.path])
+      rows.push([t('sha'), state.backup.sha256])
+    }
+    if (state.database) rows.push([t('database'), state.database])
+    const actions = []
+    if (state.reportPath)
+      actions.push(`<button class="button secondary small" id="reportButton">${esc(t('report'))}</button>`)
+    if (state.canRollback)
+      actions.push(`<button class="button danger small" id="rollbackButton">${esc(t('rollback'))}</button>`)
+    if (state.canCleanup)
+      actions.push(`<button class="button ghost small" id="cleanupButton">${esc(t('cleanup'))}</button>`)
+    return `<section class="card">
+      <div class="result-banner ${ok ? 'ok' : 'bad'}">
+        <span class="result-icon">${ok ? ICONS.check : rolled ? ICONS.archive : ICONS.x}</span>
+        <div>
+          <h2 class="result-title">${esc(title)}</h2>
+          <p class="result-detail">${esc(detail)}</p>
+          ${
+            state.summary
+              ? `<details class="result-more"><summary>${esc(t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
+              : ''
+          }
+        </div>
+      </div>
+      <dl class="kv">${rows.map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+      <div class="inline-actions">${actions.join('')}</div>
+    </section>`
+  }
+
+  function bind() {
+    document.querySelectorAll('#steps .step.nav').forEach((node) => {
+      node.addEventListener('click', () => {
+        viewStep = node.dataset.step
+        render()
+      })
+    })
+
+    const prevStep = el('prevStep')
+    if (prevStep) {
+      prevStep.addEventListener('click', () => {
+        const target = stepNeighbor(-1)
+        if (!target) return
+        viewStep = target
+        render()
+      })
+    }
+
+    const nextStep = el('nextStep')
+    if (nextStep) {
+      nextStep.addEventListener('click', () => {
+        const target = stepNeighbor(1)
+        if (!target) return
+        viewStep = target
+        render()
+      })
+    }
+
+    const prepare = el('prepareButton')
+    if (prepare) {
+      prepare.addEventListener('click', async () => {
+        busyAction = 'prepare'
+        render()
+        try {
+          await api('/api/prepare', { method: 'POST', body: '{}' })
+        } catch (error) {
+          busyAction = ''
+          render()
+          toast(error.message)
+        }
+      })
+    }
+
+    document.querySelectorAll('.model-row input[type="radio"]').forEach((input) => {
+      input.addEventListener('change', async () => {
+        localSelected = input.value
+        render()
+        try {
+          await api('/api/model', { method: 'POST', body: JSON.stringify({ action: 'select', label: input.value }) })
+        } catch (error) {
+          toast(error.message)
+        }
+      })
+    })
+
+    document.querySelectorAll('.test-model').forEach((button) => {
+      button.addEventListener('click', async (event) => {
+        event.preventDefault()
+        const label = button.dataset.label
+        busyAction = `test:${label}`
+        render()
+        try {
+          await api('/api/model', { method: 'POST', body: JSON.stringify({ action: 'validate', label }) })
+        } catch (error) {
+          toast(error.message)
+        } finally {
+          busyAction = ''
+          render()
+        }
+      })
+    })
+
+    document.querySelectorAll('.mode').forEach((button) => {
+      button.addEventListener('click', async () => {
+        try {
+          await api('/api/mode', { method: 'POST', body: JSON.stringify({ mode: button.dataset.mode }) })
+        } catch (error) {
+          toast(error.message)
+        }
+      })
+    })
+
+    const riskInput = el('riskInput')
+    const startButton = el('startButton')
+    if (riskInput && startButton) {
+      const update = () => {
+        const matches = riskInput.value.trim() === phrase()
+        startButton.disabled = !matches || isBusy(state)
+        const hint = el('riskHint')
+        if (hint) {
+          hint.textContent = riskInput.value ? (matches ? '' : t('mismatch')) : ''
+          hint.className = matches ? 'hint valid' : 'hint'
+        }
+      }
+      riskInput.addEventListener('input', update)
+      update()
+      startButton.addEventListener('click', async () => {
+        busyAction = 'start'
+        render()
+        try {
+          await api('/api/start', {
+            method: 'POST',
+            body: JSON.stringify({
+              model: selectedLabel(state),
+              mode: state.backupMode,
+              risk: riskInput.value.trim()
+            })
+          })
+        } catch (error) {
+          busyAction = ''
+          render()
+          toast(error.message)
+        }
+      })
+    }
+
+    const reportButton = el('reportButton')
+    if (reportButton) {
+      reportButton.addEventListener('click', async () => {
+        try {
+          const response = await fetch('/api/report', { headers: { Authorization: `Bearer ${token}` } })
+          if (!response.ok) throw new Error(await response.text())
+          const blob = await response.blob()
+          const disposition = response.headers.get('Content-Disposition') || ''
+          const match = disposition.match(/filename=([^;]+)/)
+          const link = document.createElement('a')
+          link.href = URL.createObjectURL(blob)
+          link.download = match ? match[1].trim() : 'cherry-studio-doctor-report.md'
+          link.click()
+          setTimeout(() => URL.revokeObjectURL(link.href), 3000)
+        } catch (error) {
+          toast(error.message)
+        }
+      })
+    }
+
+    const rollbackButton = el('rollbackButton')
+    if (rollbackButton) {
+      rollbackButton.addEventListener('click', async () => {
+        if (!confirm(t('rollbackConfirm'))) return
+        try {
+          await api('/api/rollback', { method: 'POST', body: '{}' })
+        } catch (error) {
+          toast(error.message)
+        }
+      })
+    }
+
+    const cleanupButton = el('cleanupButton')
+    if (cleanupButton) {
+      cleanupButton.addEventListener('click', async () => {
+        if (!confirm(t('cleanupConfirm'))) return
+        const keepBackup = confirm(t('cleanupKeep'))
+        try {
+          await api('/api/cleanup', { method: 'POST', body: JSON.stringify({ keepBackup }) })
+          toast(t('cleanupDone'))
+        } catch (error) {
+          toast(error.message)
+        }
+      })
+    }
+
+    const activity = el('activity')
+    if (activity) {
+      activity.scrollTop = activity.scrollHeight
+    }
+  }
+
+  function connect() {
+    if (streamAbort) streamAbort.abort()
+    const controller = new AbortController()
+    streamAbort = controller
+    setConnection('connecting')
+    fetch('/api/events', {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal
+    })
+      .then(async (response) => {
+        if (response.status === 401) {
+          setConnection('offline')
+          toast(t('authFailed'))
+          return
+        }
+        if (!response.ok || !response.body) throw new Error('stream unavailable')
+        setConnection('online')
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          let index = buffer.indexOf('\n\n')
+          while (index >= 0) {
+            const chunk = buffer.slice(0, index)
+            buffer = buffer.slice(index + 2)
+            const data = chunk
+              .split('\n')
+              .filter((line) => line.startsWith('data:'))
+              .map((line) => line.slice(5).trim())
+              .join('\n')
+            if (data) {
+              try {
+                state = JSON.parse(data)
+                render()
+              } catch {
+                /* ignore malformed frames */
+              }
+            }
+            index = buffer.indexOf('\n\n')
+          }
+        }
+      })
+      .catch((error) => {
+        if (error.name === 'AbortError') return
+        setConnection('offline')
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setTimeout(connect, 2000)
+      })
+  }
+
+  async function bootstrap() {
+    applyLocale()
+    if (!token) {
+      el('content').innerHTML = `<section class="card"><div class="empty">${esc(t('authFailed'))}</div></section>`
+      return
+    }
+    try {
+      state = await api('/api/state')
+      if (!storedLocale && (state.locale === 'zh' || state.locale === 'en')) locale = state.locale
+      render()
+    } catch (error) {
+      toast(error.message)
+      return
+    }
+    connect()
+  }
+
+  document.querySelectorAll('[data-locale]').forEach((node) => {
+    node.addEventListener('click', () => {
+      locale = node.dataset.locale
+      localStorage.setItem('doctor.locale', locale)
+      applyLocale()
+      if (state) render()
+    })
+  })
+
+  const menuButton = el('menuButton')
+  const menuPanel = el('menuPanel')
+  const closeMenu = () => {
+    menuPanel.hidden = true
+    menuButton.setAttribute('aria-expanded', 'false')
+  }
+  menuButton.addEventListener('click', (event) => {
+    event.stopPropagation()
+    menuPanel.hidden = !menuPanel.hidden
+    menuButton.setAttribute('aria-expanded', menuPanel.hidden ? 'false' : 'true')
+  })
+  document.addEventListener('click', closeMenu)
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeMenu()
+  })
+
+  el('quitButton').addEventListener('click', async () => {
+    closeMenu()
+    if (!confirm(t('quitConfirm'))) return
+    try {
+      await api('/api/quit', { method: 'POST', body: '{}' })
+      toast(t('quitDone'))
+      setConnection('offline')
+    } catch (error) {
+      toast(error.message)
+    }
+  })
+
+  void bootstrap()
+})()

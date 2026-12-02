@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cherry Studio Doctor</title>
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><img src="/logo.png" alt="" /></span>
+        <div class="brand-text">
+          <span class="brand-title">Cherry Studio Doctor</span>
+          <span class="brand-sub" data-i18n="brandSub">本地修复服务</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="conn" id="conn"><span class="conn-dot"></span><span data-i18n="connecting">连接中</span></span>
+        <div class="locale-switch" role="group" aria-label="Language">
+          <button type="button" data-locale="zh">中文</button>
+          <button type="button" data-locale="en">EN</button>
+        </div>
+        <div class="menu">
+          <button class="menu-button" id="menuButton" type="button" aria-haspopup="true" aria-expanded="false">
+            ⋯
+          </button>
+          <div class="menu-panel" id="menuPanel" hidden>
+            <button class="menu-item" id="quitButton" type="button" data-i18n="quit">关闭 Doctor 服务</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="shell">
+      <aside class="rail">
+        <ol class="steps" id="steps"></ol>
+      </aside>
+
+      <main class="content" id="content" aria-live="polite">
+        <div class="skeleton-card"></div>
+      </main>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="assertive"></div>
+    <script src="/app.js"></script>
+  </body>
+</html>

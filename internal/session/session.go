@@ -1,0 +1,1154 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/CherryHQ/cherry-studio-doctor/internal/agent"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/backup"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/cleanup"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/ledger"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/preflight"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/providers"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/redact"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/report"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/restore"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/sqlitex"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/verify"
+)
+
+type Phase string
+
+const (
+	PhaseInit       Phase = "init"
+	PhaseDiagnose   Phase = "diagnosing"
+	PhaseValidating Phase = "validating"
+	PhaseReady      Phase = "ready"
+	PhaseBackup     Phase = "backing-up"
+	PhaseRepair     Phase = "repairing"
+	PhaseVerify     Phase = "verifying"
+	PhaseSucceeded  Phase = "succeeded"
+	PhaseFailed     Phase = "failed"
+	PhaseRolledBack Phase = "rolled-back"
+)
+
+type Config struct {
+	Platform      paths.Platform
+	Home          string
+	Env           map[string]string
+	UserData      string
+	Executable    string
+	Locale        string
+	SessionDir    string
+	BackupMode    model.BackupMode
+	ModelChoice   string
+	SkipRelaunch  bool
+	KeepBackup    bool
+	VerifySeconds int
+	Headless      bool
+	AutoOpen      bool
+}
+
+type CandidateView struct {
+	Label           string   `json:"label"`
+	ProviderID      string   `json:"providerId"`
+	ProviderName    string   `json:"providerName"`
+	ModelID         string   `json:"modelId"`
+	DisplayName     string   `json:"displayName"`
+	Capabilities    []string `json:"capabilities"`
+	ContextWindow   *int64   `json:"contextWindow,omitempty"`
+	PricePerMillion *float64 `json:"pricePerMillion,omitempty"`
+	IsUserAdded     bool     `json:"isUserAdded"`
+	Discovered      bool     `json:"discovered,omitempty"`
+	Status          string   `json:"status"`
+	Reason          string   `json:"reason,omitempty"`
+	Recommended     bool     `json:"recommended,omitempty"`
+}
+
+type StepView struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type Activity struct {
+	TS      string `json:"ts"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	OK      bool   `json:"ok"`
+	Text    string `json:"text,omitempty"`
+}
+
+type Snapshot struct {
+	Phase          Phase               `json:"phase"`
+	Locale         string              `json:"locale"`
+	UserData       string              `json:"userData"`
+	UserDataSource string              `json:"userDataSource"`
+	Database       string              `json:"database"`
+	DatabaseLabel  string              `json:"databaseLabel"`
+	LogsDir        string              `json:"logsDir"`
+	SessionDir     string              `json:"sessionDir"`
+	Findings       []model.Finding     `json:"findings"`
+	Candidates     []CandidateView     `json:"candidates"`
+	Attempts       []providers.Attempt `json:"attempts"`
+	Recommended    string              `json:"recommended,omitempty"`
+	Selected       string              `json:"selected,omitempty"`
+	BackupMode     model.BackupMode    `json:"backupMode"`
+	Backup         *model.BackupResult `json:"backup,omitempty"`
+	RiskRequired   bool                `json:"riskRequired"`
+	Activity       []Activity          `json:"activity"`
+	Outcome        string              `json:"outcome,omitempty"`
+	Summary        string              `json:"summary,omitempty"`
+	ReportPath     string              `json:"reportPath,omitempty"`
+	Rollback       string              `json:"rollbackLocation,omitempty"`
+	CanRollback    bool                `json:"canRollback"`
+	CanCleanup     bool                `json:"canCleanup"`
+	AppliedAt      string              `json:"appliedAt,omitempty"`
+	Steps          []StepView          `json:"steps"`
+	ModelRef       string              `json:"modelRef,omitempty"`
+	Error          string              `json:"error,omitempty"`
+	Version        int                 `json:"version"`
+}
+
+type Session struct {
+	cfg     Config
+	secrets *redact.Secrets
+	mu      sync.Mutex
+
+	phase       Phase
+	findings    []model.Finding
+	candidates  []model.Candidate
+	views       []CandidateView
+	attempts    []providers.Attempt
+	recommended string
+	selected    string
+	backup      *model.BackupResult
+	ledger      *ledger.Ledger
+	activity    []Activity
+	outcome     string
+	summary     string
+	reportPath  string
+	rollbackAt  string
+	appliedAt   string
+	lastError   string
+	registry    *providers.Registry
+	defaults    string
+	logsDir     string
+	bootConfig  string
+	dbPath      string
+	userData    string
+	dataSource  string
+	startedAt   string
+	finishedAt  string
+
+	subscribers map[chan []byte]struct{}
+	broadcast   chan struct{}
+
+	runMu   sync.Mutex
+	running bool
+	done    chan struct{}
+}
+
+func New(cfg Config) (*Session, error) {
+	if cfg.Locale != "zh" {
+		cfg.Locale = "en"
+	}
+	if cfg.BackupMode == "" {
+		cfg.BackupMode = model.BackupDB
+	}
+	if cfg.VerifySeconds == 0 {
+		cfg.VerifySeconds = 20
+	}
+	if cfg.SessionDir == "" {
+		cfg.SessionDir = filepath.Join(cfg.Home, ".cherrystudio", "doctor", model.Stamp())
+	}
+	if cfg.Env == nil {
+		cfg.Env = map[string]string{}
+	}
+	if err := os.MkdirAll(cfg.SessionDir, 0o700); err != nil {
+		return nil, err
+	}
+	s := &Session{
+		cfg:         cfg,
+		secrets:     redact.New(),
+		phase:       PhaseInit,
+		subscribers: map[chan []byte]struct{}{},
+		broadcast:   make(chan struct{}, 1),
+	}
+	s.registry = providers.LoadRegistry("")
+	return s, nil
+}
+
+func (s *Session) Config() Config { return s.cfg }
+
+func (s *Session) Secrets() *redact.Secrets { return s.secrets }
+
+func (s *Session) phaseSet(phase Phase) {
+	s.mu.Lock()
+	s.phase = phase
+	s.mu.Unlock()
+	s.emit()
+}
+
+func (s *Session) addActivity(activity Activity) {
+	activity.TS = time.Now().UTC().Format(time.RFC3339)
+	activity.Summary = s.secrets.Redact(activity.Summary)
+	activity.Text = s.secrets.Redact(activity.Text)
+	s.mu.Lock()
+	s.activity = append(s.activity, activity)
+	if len(s.activity) > 400 {
+		s.activity = s.activity[len(s.activity)-400:]
+	}
+	s.mu.Unlock()
+	s.emit()
+}
+
+func (s *Session) log(text string) {
+	s.addActivity(Activity{Kind: "log", Summary: text, OK: true})
+}
+
+// text picks the message matching the session locale; activity is the only
+// user-visible surface that is not rendered through the web UI dictionaries.
+func (s *Session) text(en, zh string) string {
+	if s.cfg.Locale == "zh" {
+		return zh
+	}
+	return en
+}
+
+func (s *Session) fail(err error) {
+	s.mu.Lock()
+	s.lastError = s.secrets.Redact(err.Error())
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "error", Summary: err.Error(), OK: false})
+}
+
+func (s *Session) emit() {
+	s.mu.Lock()
+	data := s.snapshotLocked()
+	subs := make([]chan []byte, 0, len(s.subscribers))
+	for channel := range s.subscribers {
+		subs = append(subs, channel)
+	}
+	s.mu.Unlock()
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	for _, channel := range subs {
+		select {
+		case channel <- encoded:
+		default:
+		}
+	}
+}
+
+func (s *Session) Snapshot() Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snapshotLocked()
+}
+
+func (s *Session) snapshotLocked() Snapshot {
+	candidates := make([]CandidateView, len(s.views))
+	copy(candidates, s.views)
+	attempts := make([]providers.Attempt, len(s.attempts))
+	copy(attempts, s.attempts)
+	activity := make([]Activity, len(s.activity))
+	copy(activity, s.activity)
+	selected := s.selected
+	return Snapshot{
+		Phase:          s.phase,
+		Locale:         s.cfg.Locale,
+		UserData:       s.userData,
+		UserDataSource: s.dataSource,
+		Database:       s.dbPath,
+		DatabaseLabel:  paths.DatabaseSummary(s.dbPath),
+		LogsDir:        s.logsDir,
+		SessionDir:     s.cfg.SessionDir,
+		Findings:       s.findings,
+		Candidates:     candidates,
+		Attempts:       attempts,
+		Recommended:    s.recommended,
+		Selected:       selected,
+		BackupMode:     s.cfg.BackupMode,
+		Backup:         s.backup,
+		RiskRequired:   true,
+		Activity:       activity,
+		Outcome:        s.outcome,
+		Summary:        s.summary,
+		ReportPath:     s.reportPath,
+		Rollback:       s.rollbackAt,
+		CanRollback:    s.canRollbackLocked(),
+		CanCleanup:     s.phase == PhaseSucceeded && s.backup != nil,
+		AppliedAt:      s.appliedAt,
+		Steps:          s.stepsLocked(),
+		ModelRef:       s.selected,
+		Error:          s.lastError,
+		Version:        1,
+	}
+}
+
+func (s *Session) canRollbackLocked() bool {
+	if s.backup == nil || s.appliedAt == "" {
+		return false
+	}
+	return s.phase == PhaseFailed || s.phase == PhaseRepair || s.phase == PhaseVerify || s.phase == PhaseSucceeded
+}
+
+func (s *Session) stepsLocked() []StepView {
+	status := func(step int) string {
+		current := map[Phase]int{
+			PhaseInit: 0, PhaseDiagnose: 0, PhaseValidating: 1, PhaseReady: 2,
+			PhaseBackup: 3, PhaseRepair: 4, PhaseVerify: 5, PhaseSucceeded: 6,
+			PhaseFailed: 5, PhaseRolledBack: 6,
+		}[s.phase]
+		if current > step {
+			return "done"
+		}
+		if current == step {
+			return "active"
+		}
+		return "pending"
+	}
+	return []StepView{
+		{ID: "diagnose", Status: status(0)},
+		{ID: "model", Status: status(1)},
+		{ID: "confirm", Status: status(2)},
+		{ID: "backup", Status: status(3)},
+		{ID: "repair", Status: status(4)},
+		{ID: "verify", Status: status(5)},
+	}
+}
+
+func (s *Session) Subscribe() chan []byte {
+	channel := make(chan []byte, 32)
+	s.mu.Lock()
+	s.subscribers[channel] = struct{}{}
+	s.mu.Unlock()
+	return channel
+}
+
+func (s *Session) Unsubscribe(channel chan []byte) {
+	s.mu.Lock()
+	delete(s.subscribers, channel)
+	s.mu.Unlock()
+	close(channel)
+}
+
+func (s *Session) Prepare(ctx context.Context) error {
+	s.mu.Lock()
+	if s.phase != PhaseInit && s.phase != PhaseFailed {
+		phase := s.phase
+		s.mu.Unlock()
+		return fmt.Errorf("session is in phase %s", phase)
+	}
+	s.mu.Unlock()
+
+	s.phaseSet(PhaseDiagnose)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Locating Cherry Studio data", "正在定位 Cherry Studio 数据"), OK: true})
+
+	resolved := paths.Locate(s.cfg.Platform, s.cfg.Home, s.cfg.Env, s.cfg.Executable, s.cfg.UserData)
+	if resolved.Selected == nil {
+		err := errors.New("no user data directory found")
+		s.phaseSet(PhaseFailed)
+		s.fail(err)
+		return err
+	}
+	userData := resolved.Selected.Path
+	sources := resolved.Candidates
+	if len(sources) == 0 {
+		sources = []paths.Candidate{{Path: userData, Source: paths.SourceDefault}}
+	}
+	s.mu.Lock()
+	s.userData = userData
+	s.dataSource = string(resolved.Selected.Source)
+	s.logsDir = paths.Logs(s.cfg.Platform, s.cfg.Home, s.cfg.Env)
+	s.bootConfig = resolved.BootConfigPath
+	s.mu.Unlock()
+
+	databaseFiles := paths.DatabaseCandidates(userData)
+	if len(databaseFiles) == 0 {
+		databaseFiles = []string{paths.Database(userData)}
+	}
+	dbPath := databaseFiles[0]
+	s.mu.Lock()
+	s.dbPath = dbPath
+	s.mu.Unlock()
+	s.log(s.text("User data: ", "用户数据目录：") + userData + " (" + string(resolved.Selected.Source) + ")")
+	s.log(s.text("Database: ", "数据库：") + dbPath)
+	if len(sources) > 1 {
+		for _, source := range sources {
+			s.log(s.text("Also considered: ", "其他候选目录：") + source.Path + " (" + string(source.Source) + ")")
+		}
+	}
+
+	if _, err := os.Stat(dbPath); err != nil {
+		s.mu.Lock()
+		s.findings = []model.Finding{{
+			Category: "database-missing",
+			Severity: model.SeverityError,
+			Summary:  "No database found at " + dbPath,
+			Evidence: dbPath,
+		}}
+		s.mu.Unlock()
+		s.phaseSet(PhaseFailed)
+		s.fail(errors.New("The Cherry Studio database is missing, so there is nothing the agent can safely repair."))
+		return errors.New("database missing")
+	}
+
+	findings := preflight.Database(dbPath).Findings
+	findings = append(findings, preflight.Journal(userData)...)
+	findings = append(findings, preflight.Logs(s.logsDir)...)
+	findings = append(findings, preflight.DataDirectory(userData)...)
+	if len(findings) == 0 {
+		findings = append(findings, model.Finding{Category: "no-issues", Severity: model.SeverityInfo, Summary: "No preflight problems were detected."})
+	}
+	s.mu.Lock()
+	s.findings = findings
+	s.mu.Unlock()
+	for _, finding := range findings {
+		s.addActivity(Activity{Kind: "finding", Name: finding.Category, Summary: finding.Summary, OK: finding.Severity != model.SeverityError})
+	}
+
+	fingerprint, _ := preflight.Fingerprint(dbPath)
+	s.mu.Lock()
+	s.ledger = ledger.Create(s.cfg.SessionDir, userData, dbPath, s.cfg.BackupMode, fingerprint)
+	_ = ledger.Save(s.ledger)
+	s.mu.Unlock()
+
+	handle, err := sqlitex.OpenSnapshot(dbPath)
+	if err != nil {
+		s.phaseSet(PhaseFailed)
+		s.fail(fmt.Errorf("the database cannot be opened: %w", err))
+		return err
+	}
+	providerRows := sqlitex.ReadProviders(handle.SQL)
+	modelRows := sqlitex.ReadModels(handle.SQL)
+	defaultModel := sqlitex.ReadDefaultModelID(handle.SQL)
+	handle.Close()
+
+	for _, provider := range providerRows {
+		for _, entry := range provider.APIKeys {
+			s.secrets.Add(entry.Key)
+		}
+	}
+	candidates := providers.BuildCandidates(providerRows, modelRows, s.registry, "global")
+	candidates = providers.RankCandidates(candidates, defaultModel)
+	candidates = s.discoverModels(ctx, providerRows, candidates)
+	candidates = providers.RankCandidates(candidates, defaultModel)
+	for _, candidate := range candidates {
+		s.secrets.Add(candidate.APIKey)
+	}
+	if len(candidates) == 0 {
+		s.phaseSet(PhaseFailed)
+		s.fail(errors.New("No enabled provider with an API key and a chat endpoint was found."))
+		return errors.New("no candidates")
+	}
+	s.mu.Lock()
+	s.candidates = candidates
+	s.defaults = defaultModel
+	s.views = make([]CandidateView, len(candidates))
+	for index, candidate := range candidates {
+		s.views[index] = CandidateView{
+			Label:           candidate.ProviderID + "::" + candidate.ModelID,
+			ProviderID:      candidate.ProviderID,
+			ProviderName:    candidate.ProviderName,
+			ModelID:         candidate.ModelID,
+			DisplayName:     candidate.DisplayName,
+			Capabilities:    candidate.Capabilities,
+			ContextWindow:   candidate.ContextWindow,
+			PricePerMillion: candidate.PricePerMillion,
+			IsUserAdded:     candidate.IsUserAdded,
+			Discovered:      candidate.Discovered,
+			Status:          "unvalidated",
+		}
+	}
+	s.mu.Unlock()
+	s.log(fmt.Sprintf(s.text("%d model candidates to test.", "找到 %d 个待检测的候选模型。"), len(candidates)))
+
+	s.phaseSet(PhaseValidating)
+	chain := providers.ValidateChain(ctx, candidates, providers.CheckOptions{Attempts: 6, Timeout: 20 * time.Second})
+	s.mu.Lock()
+	s.attempts = chain.Attempts
+	for index := range s.views {
+		for _, attempt := range chain.Attempts {
+			if attempt.Label == s.views[index].Label {
+				if attempt.OK {
+					s.views[index].Status = "ok"
+				} else {
+					s.views[index].Status = "failed"
+					s.views[index].Reason = attempt.Reason
+				}
+			}
+		}
+	}
+	s.mu.Unlock()
+	for _, attempt := range chain.Attempts {
+		state := "ok"
+		if !attempt.OK {
+			state = "failed"
+		}
+		s.addActivity(Activity{Kind: "model", Name: attempt.Label, Summary: attempt.Reason, OK: attempt.OK || state == "ok"})
+	}
+	if chain.Candidate == nil {
+		if s.cfg.ModelChoice != "" && s.cfg.ModelChoice != "auto" {
+			if candidate := s.findCandidate(s.cfg.ModelChoice); candidate != nil {
+				attempt := providers.ValidateCandidate(ctx, *candidate, providers.CheckOptions{Timeout: 30 * time.Second})
+				s.recordAttempt(attempt)
+				if attempt.OK {
+					chain.Candidate = candidate
+				}
+			}
+		}
+	}
+	if chain.Candidate == nil {
+		s.phaseSet(PhaseReady)
+		s.addActivity(Activity{Kind: "log", Summary: s.text("No model passed validation. Choose one manually, or stop here.", "没有模型通过检测。你可以手动选择其他模型，或先停止。"), OK: false})
+		return nil
+	}
+	s.mu.Lock()
+	s.recommended = chain.Candidate.ProviderID + "::" + chain.Candidate.ModelID
+	for index := range s.views {
+		if s.views[index].Label == s.recommended {
+			s.views[index].Recommended = true
+			s.views[index].Status = "ok"
+		}
+	}
+	s.mu.Unlock()
+	s.phaseSet(PhaseReady)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Diagnosis complete. Review the findings and model.", "诊断完成，请确认问题与模型。"), OK: true})
+	return nil
+}
+
+func (s *Session) recordAttempt(attempt providers.Attempt) {
+	s.mu.Lock()
+	s.attempts = append(s.attempts, attempt)
+	for index := range s.views {
+		if s.views[index].Label == attempt.Label {
+			if attempt.OK {
+				s.views[index].Status = "ok"
+				s.views[index].Reason = ""
+			} else {
+				s.views[index].Status = "failed"
+				s.views[index].Reason = attempt.Reason
+			}
+		}
+	}
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "model", Name: attempt.Label, Summary: attempt.Reason, OK: attempt.OK})
+}
+
+// discoverModels asks every enabled provider for its own model list and appends
+// chat-capable extras after the configured candidates, so validation can fall
+// back onto a model that was never materialized in the local database.
+func (s *Session) discoverModels(ctx context.Context, providerRows []model.Provider, candidates []model.Candidate) []model.Candidate {
+	representative := map[string]model.Candidate{}
+	var order []string
+	existing := map[string]map[string]bool{}
+	for _, provider := range providerRows {
+		apiKey := providers.EnabledAPIKey(provider)
+		baseURL := providers.ProviderBaseURL(provider, s.registry, "global")
+		if apiKey == "" || baseURL == "" {
+			continue
+		}
+		if _, ok := representative[provider.ProviderID]; !ok {
+			representative[provider.ProviderID] = model.Candidate{
+				ProviderID:       provider.ProviderID,
+				PresetProviderID: provider.PresetProviderID,
+				ProviderName:     provider.Name,
+				BaseURL:          baseURL,
+				APIKey:           apiKey,
+			}
+			order = append(order, provider.ProviderID)
+		}
+	}
+	for _, candidate := range candidates {
+		if _, ok := representative[candidate.ProviderID]; !ok {
+			continue
+		}
+		if existing[candidate.ProviderID] == nil {
+			existing[candidate.ProviderID] = map[string]bool{}
+		}
+		existing[candidate.ProviderID][candidate.ModelID] = true
+	}
+	if len(order) == 0 {
+		return candidates
+	}
+
+	var mu sync.Mutex
+	listed := map[string][]string{}
+	var wait sync.WaitGroup
+	for _, providerID := range order {
+		entry := representative[providerID]
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			ids, err := providers.FetchModelIDs(ctx, providers.EndpointBase(entry), entry.APIKey, nil)
+			if err != nil || len(ids) == 0 {
+				return
+			}
+			mu.Lock()
+			listed[providerID] = ids
+			mu.Unlock()
+		}()
+	}
+	wait.Wait()
+
+	const perProviderCap = 40
+	var extra []model.Candidate
+	for _, providerID := range order {
+		entry := representative[providerID]
+		if existing[providerID] == nil {
+			existing[providerID] = map[string]bool{}
+		}
+		added := 0
+		for _, modelID := range listed[providerID] {
+			if existing[providerID][modelID] {
+				continue
+			}
+			existing[providerID][modelID] = true
+			extra = append(extra, model.Candidate{
+				ProviderID:       entry.ProviderID,
+				PresetProviderID: entry.PresetProviderID,
+				ProviderName:     entry.ProviderName,
+				ModelID:          modelID,
+				DisplayName:      modelID,
+				BaseURL:          entry.BaseURL,
+				APIKey:           entry.APIKey,
+				Discovered:       true,
+			})
+			added++
+			if added >= perProviderCap {
+				break
+			}
+		}
+		if added > 0 {
+			if s.cfg.Locale == "zh" {
+				s.log(fmt.Sprintf("从 %s 加载了 %d 个可选模型。", entry.ProviderName, added))
+			} else {
+				s.log(fmt.Sprintf("Loaded %d extra models from %s.", added, entry.ProviderName))
+			}
+		}
+	}
+	if len(extra) == 0 {
+		return candidates
+	}
+	return append(candidates, extra...)
+}
+
+func (s *Session) findCandidate(label string) *model.Candidate {
+	for index := range s.candidates {
+		candidate := &s.candidates[index]
+		if label == "" || label == candidate.ProviderID+"::"+candidate.ModelID || label == candidate.ModelID {
+			return candidate
+		}
+	}
+	return nil
+}
+
+func (s *Session) candidateView(label string) *CandidateView {
+	for index := range s.views {
+		if s.views[index].Label == label {
+			return &s.views[index]
+		}
+	}
+	return nil
+}
+
+type StartRequest struct {
+	Model string           `json:"model"`
+	Mode  model.BackupMode `json:"mode"`
+	Risk  string           `json:"risk"`
+}
+
+func (s *Session) riskPhrase() string {
+	if s.cfg.Locale == "zh" {
+		return "我已知晓"
+	}
+	return "I understand"
+}
+
+func (s *Session) Start(ctx context.Context, request StartRequest) error {
+	s.runMu.Lock()
+	if s.running {
+		s.runMu.Unlock()
+		return errors.New("a repair is already running")
+	}
+	s.running = true
+	s.done = make(chan struct{})
+	s.runMu.Unlock()
+	finished := false
+	finish := func() {
+		s.runMu.Lock()
+		if !finished {
+			s.running = false
+			close(s.done)
+			finished = true
+		}
+		s.runMu.Unlock()
+	}
+	defer finish()
+
+	s.mu.Lock()
+	phase := s.phase
+	s.mu.Unlock()
+	if phase != PhaseReady && phase != PhaseFailed {
+		return fmt.Errorf("session is not ready (phase %s)", phase)
+	}
+	if !s.cfg.Headless {
+		provided := strings.TrimSpace(request.Risk)
+		if provided != "我已知晓" && provided != "I understand" {
+			return errors.New("the risk confirmation text does not match")
+		}
+	}
+	if request.Mode != "" && request.Mode != s.cfg.BackupMode {
+		s.cfg.BackupMode = request.Mode
+		s.mu.Lock()
+		if s.ledger != nil {
+			s.ledger.Update(func(l *ledger.Ledger) { l.BackupMode = request.Mode })
+		}
+		s.mu.Unlock()
+	}
+
+	s.mu.Lock()
+	candidate := s.findCandidate(request.Model)
+	if candidate == nil && s.recommended != "" {
+		candidate = s.findCandidate(s.recommended)
+	}
+	if candidate == nil && len(s.candidates) > 0 {
+		candidate = &s.candidates[0]
+	}
+	if candidate == nil {
+		s.mu.Unlock()
+		return errors.New("no model is available for the repair")
+	}
+	view := s.candidateView(candidate.ProviderID + "::" + candidate.ModelID)
+	validated := view != nil && view.Status == "ok"
+	s.mu.Unlock()
+
+	if !validated {
+		attempt := providers.ValidateCandidate(ctx, *candidate, providers.CheckOptions{Timeout: 30 * time.Second})
+		s.recordAttempt(attempt)
+		if !attempt.OK {
+			s.phaseSet(PhaseFailed)
+			return fmt.Errorf("the selected model failed validation: %s", attempt.Reason)
+		}
+	}
+
+	s.mu.Lock()
+	s.selected = candidate.ProviderID + "::" + candidate.ModelID
+	s.startedAt = model.Now()
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Using model ", "正在使用模型 ") + s.selected, OK: true})
+
+	s.phaseSet(PhaseBackup)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Creating a consistent backup", "正在创建数据备份"), OK: true})
+	s.mu.Lock()
+	mode := s.cfg.BackupMode
+	backupDir := filepath.Join(s.cfg.SessionDir, "backup")
+	s.mu.Unlock()
+	result, err := backup.Create(backup.Options{
+		UserData:       s.userData,
+		DBPath:         s.dbPath,
+		LogsDir:        s.logsDir,
+		BootConfigPath: s.bootConfig,
+		Mode:           mode,
+		BackupDir:      backupDir,
+	})
+	if err != nil {
+		s.phaseSet(PhaseFailed)
+		s.fail(fmt.Errorf("backup failed: %w", err))
+		return err
+	}
+	s.mu.Lock()
+	s.backup = result
+	s.ledger.Transition(ledger.Backup, func(l *ledger.Ledger) {
+		l.BackupPath = result.Path
+		l.BackupSHA = result.SHA256
+		l.BackupMode = result.Mode
+	})
+	_ = ledger.Save(s.ledger)
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "backup", Name: result.Path, Summary: result.SHA256, OK: true})
+
+	fallbacks := s.fallbackCandidates(*candidate)
+	s.phaseSet(PhaseRepair)
+	success := false
+	var lastErr error
+	for index, active := range append([]model.Candidate{*candidate}, fallbacks...) {
+		if index > 0 {
+			s.addActivity(Activity{Kind: "log", Summary: s.text("Switching to ", "正在切换到模型 ") + active.ProviderID + "::" + active.ModelID, OK: true})
+		}
+		s.mu.Lock()
+		s.selected = active.ProviderID + "::" + active.ModelID
+		s.appliedAt = ""
+		if s.ledger != nil {
+			if s.ledger.State == ledger.Preflight || s.ledger.State == ledger.Backup {
+				_ = s.ledger.Transition(ledger.Running, func(l *ledger.Ledger) {
+					l.Model = &ledger.ModelRef{ProviderID: active.ProviderID, ModelID: active.ModelID}
+					l.AppliedAt = ""
+				})
+			} else {
+				s.ledger.Update(func(l *ledger.Ledger) {
+					l.Model = &ledger.ModelRef{ProviderID: active.ProviderID, ModelID: active.ModelID}
+				})
+			}
+			_ = ledger.Save(s.ledger)
+		}
+		s.mu.Unlock()
+
+		sandbox := filepath.Join(s.cfg.SessionDir, "sandbox")
+		_ = os.RemoveAll(sandbox)
+		runner := agent.New(agent.Options{
+			Candidate:  active,
+			UserData:   s.userData,
+			Database:   s.dbPath,
+			LogsDir:    s.logsDir,
+			SandboxDir: sandbox,
+			WorkDir:    s.cfg.SessionDir,
+			BootConfig: s.bootConfig,
+			Findings:   s.findings,
+			Secrets:    s.secrets,
+			Emit: func(event agent.Event) {
+				s.addActivity(Activity{Kind: event.Kind, Name: event.Name, Summary: event.Summary, OK: event.OK, Text: event.Text})
+			},
+			OnCommit: func() {
+				s.mu.Lock()
+				s.appliedAt = model.Now()
+				if s.ledger != nil {
+					s.ledger.Update(func(l *ledger.Ledger) { l.AppliedAt = s.appliedAt })
+					_ = ledger.Save(s.ledger)
+				}
+				s.mu.Unlock()
+			},
+		})
+		runResult, runErr := runner.Run(ctx)
+		runner.Close()
+		_ = os.RemoveAll(sandbox)
+		if runErr != nil {
+			lastErr = runErr
+			s.addActivity(Activity{Kind: "error", Summary: runErr.Error(), OK: false})
+			s.mu.Lock()
+			applied := s.appliedAt != ""
+			s.mu.Unlock()
+			if applied {
+				break
+			}
+			continue
+		}
+		s.mu.Lock()
+		applied := s.appliedAt != ""
+		s.summary = runResult.Summary
+		s.mu.Unlock()
+		s.addActivity(Activity{Kind: "result", Summary: runResult.Summary, OK: runResult.Fixed})
+		if !applied {
+			lastErr = errors.New("the agent did not apply a fix")
+			continue
+		}
+		success = true
+		break
+	}
+
+	if !success {
+		s.mu.Lock()
+		applied := s.appliedAt != ""
+		s.mu.Unlock()
+		if applied {
+			s.failWithRollback("The repair did not finish cleanly.")
+			return errors.New("repair failed and was rolled back")
+		}
+		s.phaseSet(PhaseFailed)
+		reason := lastErrOr(lastErr, "the repair agent did not produce a verified fix")
+		s.markFailed(reason.Error())
+		s.fail(reason)
+		s.writeReport("failed")
+		return reason
+	}
+
+	s.phaseSet(PhaseVerify)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
+	verifyResult := s.verify(ctx)
+	s.mu.Lock()
+	s.summary = strings.TrimSpace(s.summary)
+	s.mu.Unlock()
+	if !verifyResult.OK {
+		s.failWithRollback(verifyResult.Detail)
+		return errors.New(verifyResult.Detail)
+	}
+	s.mu.Lock()
+	s.outcome = "succeeded"
+	s.finishedAt = model.Now()
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Succeeded, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.phaseSet(PhaseSucceeded)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Repair verified", "修复已通过验证"), OK: true})
+	s.writeReport("succeeded")
+	return nil
+}
+
+func (s *Session) failWithRollback(detail string) {
+	s.mu.Lock()
+	applied := s.appliedAt != ""
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
+	if !applied {
+		s.markFailed(detail)
+		s.phaseSet(PhaseFailed)
+		s.writeReport("failed")
+		return
+	}
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Restoring the pre-repair backup", "正在恢复到修复前的状态"), OK: true})
+	location, err := s.rollbackLocked()
+	if err != nil {
+		s.markFailed(err.Error())
+		s.phaseSet(PhaseFailed)
+		s.fail(fmt.Errorf("rollback failed: %w", err))
+		s.writeReport("failed")
+		return
+	}
+	s.mu.Lock()
+	s.rollbackAt = location
+	s.outcome = "failed and rolled back"
+	s.mu.Unlock()
+	s.phaseSet(PhaseRolledBack)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Rolled back to the pre-repair data", "已恢复到修复前的数据"), OK: true})
+	s.writeReport("failed-rolled-back")
+}
+
+func (s *Session) markFailed(reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ledger == nil || s.ledger.State == ledger.Failed {
+		return
+	}
+	if s.ledger.Transition(ledger.Failed, func(l *ledger.Ledger) { l.Error = reason }) == nil {
+		_ = ledger.Save(s.ledger)
+	}
+}
+
+func (s *Session) rollbackLocked() (string, error) {
+	s.mu.Lock()
+	backupResult := s.backup
+	dbPath := s.dbPath
+	userData := s.userData
+	bootConfig := s.bootConfig
+	s.mu.Unlock()
+	if backupResult == nil {
+		return "", errors.New("no backup is available")
+	}
+	result, err := restore.Restore(restore.Options{
+		ArchivePath:    backupResult.Path,
+		UserData:       userData,
+		DBPath:         dbPath,
+		BootConfigPath: bootConfig,
+		WorkDir:        s.cfg.SessionDir,
+	})
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	if s.ledger != nil {
+		if s.ledger.State == ledger.Running {
+			_ = s.ledger.Transition(ledger.Failed, func(l *ledger.Ledger) { l.Error = "the repair failed after applying a change" })
+		}
+		if s.ledger.State == ledger.Failed {
+			_ = s.ledger.Transition(ledger.RolledBack, func(l *ledger.Ledger) { l.Error = "rolled back after a failed repair" })
+		} else if s.ledger.State == ledger.Succeeded {
+			_ = s.ledger.Transition(ledger.RolledBack, func(l *ledger.Ledger) { l.Error = "manually rolled back after a successful repair" })
+		}
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	return result.Location, nil
+}
+
+func (s *Session) Rollback() error {
+	s.mu.Lock()
+	if !s.canRollbackLocked() {
+		s.mu.Unlock()
+		return errors.New("there is no applied repair to roll back")
+	}
+	s.mu.Unlock()
+	location, err := s.rollbackLocked()
+	if err != nil {
+		s.fail(err)
+		return err
+	}
+	s.mu.Lock()
+	s.rollbackAt = location
+	s.outcome = "rolled back"
+	s.mu.Unlock()
+	s.phaseSet(PhaseRolledBack)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Rolled back to the pre-repair data", "已恢复到修复前的数据"), OK: true})
+	s.writeReport("rolled-back")
+	return nil
+}
+
+func (s *Session) Cleanup(keepBackup bool) error {
+	s.mu.Lock()
+	if s.phase != PhaseSucceeded || s.backup == nil {
+		s.mu.Unlock()
+		return errors.New("cleanup is available only after a succeeded repair")
+	}
+	backupPath := s.backup.Path
+	s.mu.Unlock()
+	removed := cleanup.Session(cleanup.Options{SessionDir: s.cfg.SessionDir, KeepBackup: keepBackup, BackupPath: backupPath})
+	if len(removed) == 0 {
+		s.addActivity(Activity{Kind: "log", Summary: s.text("Nothing to remove", "没有需要清理的文件"), OK: true})
+	} else {
+		s.addActivity(Activity{Kind: "log", Summary: s.text("Removed: ", "已清理：") + strings.Join(removed, ", "), OK: true})
+	}
+	return nil
+}
+
+func (s *Session) verify(ctx context.Context) verify.Result {
+	if s.cfg.SkipRelaunch || s.cfg.VerifySeconds <= 0 {
+		return verify.Result{OK: true, Detail: "Boot verification skipped."}
+	}
+	baseline := map[string]bool{}
+	for _, finding := range preflight.Logs(s.logsDir) {
+		baseline[finding.Evidence] = true
+	}
+	return verify.Boot(s.cfg.Executable, s.cfg.VerifySeconds, func() bool {
+		for _, finding := range preflight.Logs(s.logsDir) {
+			if !baseline[finding.Evidence] {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func (s *Session) fallbackCandidates(primary model.Candidate) []model.Candidate {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	primaryLabel := primary.ProviderID + "::" + primary.ModelID
+	var out []model.Candidate
+	for _, candidate := range s.candidates {
+		if candidate.ProviderID+"::"+candidate.ModelID == primaryLabel {
+			continue
+		}
+		view := s.candidateView(candidate.ProviderID + "::" + candidate.ModelID)
+		if view != nil && view.Status == "ok" {
+			out = append(out, candidate)
+		}
+		if len(out) >= 2 {
+			break
+		}
+	}
+	return out
+}
+
+func (s *Session) writeReport(outcome string) {
+	s.mu.Lock()
+	candidate := s.findCandidate(s.selected)
+	path, err := report.Write(s.cfg.SessionDir, report.Input{
+		UserData:         s.userData,
+		DBPath:           s.dbPath,
+		Findings:         s.findings,
+		Candidate:        candidate,
+		Attempts:         s.attempts,
+		Backup:           s.backup,
+		Actions:          activityTexts(s.activity),
+		Outcome:          outcome,
+		RollbackLocation: s.rollbackAt,
+		Locale:           s.cfg.Locale,
+	}, s.secrets)
+	if err == nil {
+		s.reportPath = path
+	}
+	s.mu.Unlock()
+	if err == nil {
+		s.addActivity(Activity{Kind: "log", Summary: s.text("Repair report saved", "修复报告已生成"), OK: true})
+	}
+}
+
+func activityTexts(activity []Activity) []string {
+	out := make([]string, 0, len(activity))
+	for _, entry := range activity {
+		text := entry.Kind
+		if entry.Name != "" {
+			text += " " + entry.Name
+		}
+		if entry.Summary != "" {
+			text += ": " + entry.Summary
+		}
+		out = append(out, text)
+	}
+	return out
+}
+
+func lastErrOr(err error, fallback string) error {
+	if err != nil {
+		return err
+	}
+	return errors.New(fallback)
+}
+
+func (s *Session) Done() <-chan struct{} {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	if s.done == nil {
+		closed := make(chan struct{})
+		close(closed)
+		return closed
+	}
+	return s.done
+}
+
+func (s *Session) SetBackupMode(mode model.BackupMode) error {
+	if _, ok := model.ParseBackupMode(string(mode)); !ok {
+		return errors.New("invalid backup mode")
+	}
+	s.mu.Lock()
+	if s.phase != PhaseReady && s.phase != PhaseInit {
+		s.mu.Unlock()
+		return errors.New("backup mode can only change before the repair starts")
+	}
+	s.cfg.BackupMode = mode
+	if s.ledger != nil {
+		s.ledger.Update(func(l *ledger.Ledger) { l.BackupMode = mode })
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.emit()
+	return nil
+}
+
+func (s *Session) ValidateModel(ctx context.Context, label string) error {
+	candidate := s.findCandidate(label)
+	if candidate == nil {
+		return errors.New("unknown model")
+	}
+	attempt := providers.ValidateCandidate(ctx, *candidate, providers.CheckOptions{Timeout: 30 * time.Second})
+	s.recordAttempt(attempt)
+	if !attempt.OK {
+		return errors.New(attempt.Reason)
+	}
+	return nil
+}
+
+func (s *Session) SetSelected(label string) error {
+	if s.findCandidate(label) == nil {
+		return errors.New("unknown model")
+	}
+	s.mu.Lock()
+	s.selected = label
+	s.mu.Unlock()
+	s.emit()
+	return nil
+}

@@ -1,0 +1,441 @@
+package session
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/CherryHQ/cherry-studio-doctor/internal/ledger"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/testdb"
+)
+
+type agentCall struct {
+	name      string
+	arguments string
+}
+
+type agentStep struct {
+	content string
+	calls   []agentCall
+	status  int
+}
+
+type fakeModel struct {
+	mu         sync.Mutex
+	steps      []agentStep
+	index      int
+	probes     int
+	models     []string
+	failModels map[string]bool
+}
+
+func (f *fakeModel) handler(t *testing.T) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet {
+			if f.models == nil {
+				writer.WriteHeader(http.StatusNotFound)
+				return
+			}
+			data := make([]map[string]any, 0, len(f.models))
+			for _, id := range f.models {
+				data = append(data, map[string]any{"id": id})
+			}
+			writer.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(writer).Encode(map[string]any{"data": data})
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Errorf("decode model request: %v", err)
+		}
+		if toolChoice, ok := body["tool_choice"].(map[string]any); ok {
+			f.mu.Lock()
+			f.probes++
+			f.mu.Unlock()
+			if name, ok := body["model"].(string); ok && f.failModels[name] {
+				writeChoice(t, writer, http.StatusOK, map[string]any{})
+				return
+			}
+			message := map[string]any{
+				"content": "",
+				"tool_calls": []map[string]any{{
+					"id":       "probe-1",
+					"type":     "function",
+					"function": map[string]any{"name": toolChoice["function"].(map[string]any)["name"], "arguments": `{"ready":true}`},
+				}},
+			}
+			writeChoice(t, writer, http.StatusOK, message)
+			return
+		}
+		f.mu.Lock()
+		if f.index >= len(f.steps) {
+			f.mu.Unlock()
+			t.Errorf("model received an unscripted request")
+			writer.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		step := f.steps[f.index]
+		f.index++
+		f.mu.Unlock()
+		if step.status != 0 {
+			writer.WriteHeader(step.status)
+			return
+		}
+		message := map[string]any{"content": step.content}
+		if len(step.calls) > 0 {
+			var calls []map[string]any
+			for index, call := range step.calls {
+				calls = append(calls, map[string]any{
+					"id":       "call-" + string(rune('a'+index)),
+					"type":     "function",
+					"function": map[string]any{"name": call.name, "arguments": call.arguments},
+				})
+			}
+			message["tool_calls"] = calls
+		}
+		writeChoice(t, writer, http.StatusOK, message)
+	}
+}
+
+func writeChoice(t *testing.T, writer http.ResponseWriter, status int, message map[string]any) {
+	t.Helper()
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(status)
+	_ = json.NewEncoder(writer).Encode(map[string]any{"choices": []map[string]any{{"message": message}}})
+}
+
+type env struct {
+	userData string
+	session  *Session
+}
+
+func newEnv(t *testing.T, steps []agentStep, options testdb.Options, configure ...func(*fakeModel)) *env {
+	t.Helper()
+	fake := &fakeModel{steps: steps}
+	for _, apply := range configure {
+		apply(fake)
+	}
+	server := httptest.NewServer(fake.handler(t))
+	t.Cleanup(server.Close)
+	options.BaseURL = server.URL
+	if options.Provider == "" {
+		options.Provider = "test-provider"
+	}
+	if options.ModelID == "" {
+		options.ModelID = "test-model"
+	}
+	if options.APIKey == "" {
+		options.APIKey = "sk-test-key-1234567890"
+	}
+	home := t.TempDir()
+	userData := t.TempDir()
+	if err := testdb.Ensure(filepath.Join(userData, "Data", "cherrystudio.sqlite"), options); err != nil {
+		t.Fatal(err)
+	}
+	session, err := New(Config{
+		Platform:     paths.Linux,
+		Home:         home,
+		Env:          map[string]string{},
+		UserData:     userData,
+		SessionDir:   filepath.Join(t.TempDir(), "doctor-session"),
+		SkipRelaunch: true,
+		Headless:     true,
+		Locale:       "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &env{userData: userData, session: session}
+}
+
+func (e *env) databasePath() string {
+	return filepath.Join(e.userData, "Data", "cherrystudio.sqlite")
+}
+
+func (e *env) migrationCount(t *testing.T) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+e.databasePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM __drizzle_migrations").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func insertMigrationSQL() string {
+	return `{"sql":"INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('seed', 0)"}`
+}
+
+func TestPrepareValidatesTheConfiguredModel(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	if err := e.session.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseReady {
+		t.Fatalf("phase = %s, error = %s", snapshot.Phase, snapshot.Error)
+	}
+	if snapshot.Recommended != "test-provider::test-model" {
+		t.Fatalf("recommended = %q", snapshot.Recommended)
+	}
+	if len(snapshot.Findings) == 0 {
+		t.Fatal("expected findings")
+	}
+	if len(snapshot.Candidates) != 1 || snapshot.Candidates[0].Status != "ok" {
+		t.Fatalf("candidates = %+v", snapshot.Candidates)
+	}
+	if len(snapshot.Attempts) != 1 || !snapshot.Attempts[0].OK {
+		t.Fatalf("attempts = %+v", snapshot.Attempts)
+	}
+}
+
+func TestPrepareDiscoversExtraProviderModels(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{}, func(fake *fakeModel) {
+		fake.models = []string{"test-model", "gpt-4.1-mini", "text-embedding-3-small"}
+		fake.failModels = map[string]bool{"test-model": true}
+	})
+	if err := e.session.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseReady {
+		t.Fatalf("phase = %s, error = %s", snapshot.Phase, snapshot.Error)
+	}
+	if snapshot.Recommended != "test-provider::gpt-4.1-mini" {
+		t.Fatalf("recommended = %q", snapshot.Recommended)
+	}
+	discovered := false
+	for _, candidate := range snapshot.Candidates {
+		if candidate.ModelID == "text-embedding-3-small" {
+			t.Fatalf("non-chat model was not filtered: %+v", candidate)
+		}
+		if candidate.ModelID == "gpt-4.1-mini" {
+			if !candidate.Discovered || candidate.Status != "ok" {
+				t.Fatalf("candidate = %+v", candidate)
+			}
+			discovered = true
+		}
+	}
+	if !discovered {
+		t.Fatalf("discovered candidate missing: %+v", snapshot.Candidates)
+	}
+}
+
+func TestPrepareDiscoversModelsWhenNoneAreConfigured(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{}, func(fake *fakeModel) {
+		fake.models = []string{"gpt-4.1-mini"}
+	})
+	db, err := sql.Open("sqlite", "file:"+e.databasePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DELETE FROM user_model"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if err := e.session.Prepare(t.Context()); err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseReady || snapshot.Recommended != "test-provider::gpt-4.1-mini" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if len(snapshot.Candidates) != 1 || !snapshot.Candidates[0].Discovered || snapshot.Candidates[0].Status != "ok" {
+		t.Fatalf("candidates = %+v", snapshot.Candidates)
+	}
+}
+
+func TestPrepareFailsWithoutUsableProvider(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	db, err := sql.Open("sqlite", "file:"+e.databasePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE user_provider SET is_enabled = 0"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if err := e.session.Prepare(t.Context()); err == nil {
+		t.Fatal("expected a no-provider error")
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseFailed || len(snapshot.Candidates) != 0 {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+}
+
+func TestPrepareReportsMissingDatabase(t *testing.T) {
+	home := t.TempDir()
+	userData := t.TempDir()
+	session, err := New(Config{
+		Platform:   paths.Linux,
+		Home:       home,
+		Env:        map[string]string{},
+		UserData:   userData,
+		SessionDir: filepath.Join(t.TempDir(), "doctor-session"),
+		Headless:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Prepare(t.Context()); err == nil {
+		t.Fatal("expected a missing-database error")
+	}
+	snapshot := session.Snapshot()
+	if snapshot.Phase != PhaseFailed || len(snapshot.Findings) == 0 || snapshot.Findings[0].Category != "database-missing" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+}
+
+func TestStartRepairsCommitsAndSucceeds(t *testing.T) {
+	e := newEnv(t, []agentStep{
+		{calls: []agentCall{{name: "sqlite_exec", arguments: insertMigrationSQL()}}},
+		{calls: []agentCall{{name: "commit_fix", arguments: `{"summary":"restored migration history"}`}}},
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Repaired."}`}}},
+	}, testdb.Options{})
+	if err := e.session.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Start(t.Context(), StartRequest{}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseSucceeded {
+		t.Fatalf("phase = %s, error = %s", snapshot.Phase, snapshot.Error)
+	}
+	if snapshot.Outcome != "succeeded" || snapshot.ReportPath == "" || snapshot.Backup == nil {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if e.migrationCount(t) != 1 {
+		t.Fatal("live database was not repaired")
+	}
+	if _, err := os.Stat(snapshot.ReportPath); err != nil {
+		t.Fatal(err)
+	}
+	state := ledger.Load(snapshot.SessionDir)
+	if state == nil || state.State != ledger.Succeeded {
+		t.Fatalf("ledger state = %+v", state)
+	}
+}
+
+func TestRollbackAfterSuccessRestoresTheDatabase(t *testing.T) {
+	e := newEnv(t, []agentStep{
+		{calls: []agentCall{{name: "sqlite_exec", arguments: insertMigrationSQL()}}},
+		{calls: []agentCall{{name: "commit_fix", arguments: `{"summary":"restored migration history"}`}}},
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Repaired."}`}}},
+	}, testdb.Options{})
+	if err := e.session.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Start(t.Context(), StartRequest{}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if !e.session.Snapshot().CanRollback {
+		t.Fatal("a succeeded repair should offer a manual rollback")
+	}
+	if err := e.session.Rollback(); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseRolledBack || snapshot.Rollback == "" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if e.migrationCount(t) != 0 {
+		t.Fatal("manual rollback did not restore the database")
+	}
+	state := ledger.Load(snapshot.SessionDir)
+	if state == nil || state.State != ledger.RolledBack {
+		t.Fatalf("ledger state = %+v", state)
+	}
+}
+
+func TestStartRequiresTheRiskPhrase(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	e.session.cfg.Headless = false
+	if err := e.session.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	err := e.session.Start(t.Context(), StartRequest{Risk: "yes"})
+	if err == nil || !strings.Contains(err.Error(), "risk confirmation") {
+		t.Fatalf("err = %v", err)
+	}
+	if e.session.Snapshot().Phase != PhaseReady {
+		t.Fatalf("phase = %s", e.session.Snapshot().Phase)
+	}
+}
+
+func TestStartRollsBackWhenTheRepairFailsAfterCommit(t *testing.T) {
+	e := newEnv(t, []agentStep{
+		{calls: []agentCall{{name: "sqlite_exec", arguments: insertMigrationSQL()}}},
+		{calls: []agentCall{{name: "commit_fix", arguments: `{"summary":"attempted fix"}`}}},
+		{status: http.StatusInternalServerError},
+	}, testdb.Options{})
+	if err := e.session.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Start(t.Context(), StartRequest{}); err == nil {
+		t.Fatal("expected the repair to fail")
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseRolledBack {
+		t.Fatalf("phase = %s, error = %s", snapshot.Phase, snapshot.Error)
+	}
+	if snapshot.Rollback == "" {
+		t.Fatal("rollback location missing")
+	}
+	if e.migrationCount(t) != 0 {
+		t.Fatal("rollback did not restore the database")
+	}
+	state := ledger.Load(snapshot.SessionDir)
+	if state == nil || state.State != ledger.RolledBack {
+		t.Fatalf("ledger state = %+v", state)
+	}
+}
+
+func TestStartFailsWithoutACommitAndKeepsTheDatabase(t *testing.T) {
+	e := newEnv(t, []agentStep{
+		{calls: []agentCall{{name: "sqlite_exec", arguments: insertMigrationSQL()}}},
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Gave up."}`}}},
+	}, testdb.Options{})
+	if err := e.session.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Start(t.Context(), StartRequest{}); err == nil {
+		t.Fatal("expected a failure without a committed fix")
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseFailed {
+		t.Fatalf("phase = %s", snapshot.Phase)
+	}
+	if snapshot.ReportPath == "" {
+		t.Fatal("failure report missing")
+	}
+	if e.migrationCount(t) != 0 {
+		t.Fatal("live database changed without a commit")
+	}
+}
+
+func TestBackupModeMustChangeBeforeStart(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	if err := e.session.SetBackupMode("bogus"); err == nil {
+		t.Fatal("invalid mode accepted")
+	}
+	if err := e.session.SetBackupMode(model.BackupFull); err != nil {
+		t.Fatalf("mode change: %v", err)
+	}
+	if e.session.Snapshot().BackupMode != model.BackupFull {
+		t.Fatalf("mode = %s", e.session.Snapshot().BackupMode)
+	}
+}

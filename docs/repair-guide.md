@@ -1,0 +1,35 @@
+# Repairing Cherry Studio when it will not start
+
+Cherry Studio Doctor repairs an installation that cannot start. It needs an internet connection for the model you choose and a model provider configured in the app.
+
+## Run it
+
+When Cherry Studio fails during startup, the error dialog offers **Run Doctor**. Choose it. Doctor keeps running after Cherry Studio exits, opens a repair page in your browser, and waits for the app process to close before it touches the database.
+
+If the dialog is not available, run the bundled binary with the same paths:
+
+```sh
+cherry-studio-doctor --user-data "<user data dir>" --executable "<Cherry Studio executable>" --locale en --open
+```
+
+## What happens
+
+1. Doctor finds your Cherry Studio data and checks the database, logs, and restore state without changing anything.
+2. It lists the providers and models stored in the app and recommends one. You can accept it or choose another. Using a model may incur charges from that provider.
+3. It tests the model, including whether it can call tools. If it fails, it tries the next candidate; if none works, it stops without touching your data.
+4. It creates a backup, verifies the archive, and shows what the repair may change. Choose the backup scope; a smaller scope restores less.
+5. It asks you to type a confirmation. The repair agent then runs with your data directory in scope. **You carry the risk.**
+6. The agent edits a sandbox copy. Nothing in your live data changes until it commits the tested result, and the database is replaced only after an integrity check passes.
+7. Doctor starts Cherry Studio and checks that it stays open. If it still fails, Doctor restores the backup and starts the app again. You can also roll back manually from the result page.
+
+## If something goes wrong
+
+- The backup archive and the session directory are shown on the result page and in the report. Keep the report if you need support.
+- If Doctor says it restored the backup to a quarantine directory, your live data changed after the check. Compare the two and choose the one you want.
+- **Roll back to backup** restores the pre-repair database and quarantines the current files. **Clean up files** removes the sandbox and temporary files; choose whether to keep the backup.
+
+## Limits
+
+- Only OpenAI-compatible providers with an API key and tool calling are validated. OAuth, IAM, Anthropic-only, Gemini-only, and Cherry-managed providers are not supported in this version.
+- The agent has no shell. If a repair needs commands the tool set does not express, it stops and reports what is missing.
+- Repairs are limited by the model's judgment and by the backup scope. Files created outside the backed-up scope are not restored.
