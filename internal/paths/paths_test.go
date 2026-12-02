@@ -26,7 +26,7 @@ func TestLocateUsesDefaultWhenNothingElseExists(t *testing.T) {
 	if resolved.Selected.Source != SourceDefault {
 		t.Fatalf("source = %s", resolved.Selected.Source)
 	}
-	if resolved.Selected.Path != filepath.Join(home, "Library", "Application Support", "Cherry Studio") {
+	if resolved.Selected.Path != filepath.Join(home, "Library", "Application Support", "CherryStudio") {
 		t.Fatalf("path = %s", resolved.Selected.Path)
 	}
 }
@@ -79,19 +79,19 @@ func TestLocateIgnoresBootConfigForOtherExecutables(t *testing.T) {
 func TestPlatformDefaults(t *testing.T) {
 	home := t.TempDir()
 	windows := DefaultUserData(Windows, home, map[string]string{"APPDATA": `C:\Users\demo\AppData\Roaming`})
-	if windows != filepath.Join(`C:\Users\demo\AppData\Roaming`, "Cherry Studio") {
+	if windows != filepath.Join(`C:\Users\demo\AppData\Roaming`, "CherryStudio") {
 		t.Fatalf("windows default = %s", windows)
 	}
 	linux := DefaultUserData(Linux, home, map[string]string{"XDG_CONFIG_HOME": "/home/demo/.config-custom"})
-	if linux != filepath.Join("/home/demo/.config-custom", "Cherry Studio") {
+	if linux != filepath.Join("/home/demo/.config-custom", "CherryStudio") {
 		t.Fatalf("linux default = %s", linux)
 	}
 	macLogs := Logs(Darwin, home, map[string]string{})
-	if macLogs != filepath.Join(home, "Library", "Logs", "Cherry Studio") {
+	if macLogs != filepath.Join(home, "Library", "Logs", "CherryStudio") {
 		t.Fatalf("darwin logs = %s", macLogs)
 	}
 	linuxLogs := Logs(Linux, home, map[string]string{"XDG_CONFIG_HOME": "/home/demo/.config"})
-	if linuxLogs != filepath.Join("/home/demo/.config", "Cherry Studio", "logs") {
+	if linuxLogs != filepath.Join("/home/demo/.config", "CherryStudio", "logs") {
 		t.Fatalf("linux logs = %s", linuxLogs)
 	}
 }

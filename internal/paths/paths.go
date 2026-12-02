@@ -63,11 +63,11 @@ func DefaultUserData(platform Platform, home string, env map[string]string) stri
 	}
 	switch platform {
 	case Darwin:
-		return filepath.Join(home, "Library", "Application Support", "Cherry Studio")
+		return filepath.Join(home, "Library", "Application Support", "CherryStudio")
 	case Windows:
-		return filepath.Join(getenv("APPDATA", filepath.Join(home, "AppData", "Roaming")), "Cherry Studio")
+		return filepath.Join(getenv("APPDATA", filepath.Join(home, "AppData", "Roaming")), "CherryStudio")
 	default:
-		return filepath.Join(getenv("XDG_CONFIG_HOME", filepath.Join(home, ".config")), "Cherry Studio")
+		return filepath.Join(getenv("XDG_CONFIG_HOME", filepath.Join(home, ".config")), "CherryStudio")
 	}
 }
 
@@ -176,7 +176,7 @@ func DatabaseCandidates(userData string) []string {
 
 func Logs(platform Platform, home string, env map[string]string) string {
 	if platform == Darwin {
-		return filepath.Join(home, "Library", "Logs", "Cherry Studio")
+		return filepath.Join(home, "Library", "Logs", "CherryStudio")
 	}
 	base := env["XDG_CONFIG_HOME"]
 	if platform == Windows || base == "" {
@@ -189,7 +189,7 @@ func Logs(platform Platform, home string, env map[string]string) string {
 			base = filepath.Join(home, ".config")
 		}
 	}
-	return filepath.Join(base, "Cherry Studio", "logs")
+	return filepath.Join(base, "CherryStudio", "logs")
 }
 
 func DescribeUserData(candidate Candidate) string {
