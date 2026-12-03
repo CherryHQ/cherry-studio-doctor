@@ -285,6 +285,7 @@ func (s *Server) handlePrepare(writer http.ResponseWriter, request *http.Request
 		defer cancel()
 		_ = s.session.Prepare(ctx, body.Force)
 	}()
+	s.session.AcknowledgeNotice()
 	writeJSON(writer, map[string]any{"ok": true})
 }
 

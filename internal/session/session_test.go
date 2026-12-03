@@ -1182,3 +1182,53 @@ func TestJournalRollsBackHotJournalWithoutCommittedLoss(t *testing.T) {
 		t.Fatalf("rows after rollback = %d, %q", count, value)
 	}
 }
+
+func TestNoticeAcknowledgementIsVersioned(t *testing.T) {
+	home := t.TempDir()
+	config := Config{
+		Platform:   paths.Linux,
+		Home:       home,
+		Env:        map[string]string{},
+		SessionDir: filepath.Join(t.TempDir(), "session"),
+	}
+	first, err := New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := first.Snapshot()
+	if snapshot.NoticeVersion != NoticeVersion || snapshot.NoticeAck {
+		t.Fatalf("initial notice = %q, %v", snapshot.NoticeVersion, snapshot.NoticeAck)
+	}
+
+	first.AcknowledgeNotice()
+	if !first.Snapshot().NoticeAck {
+		t.Fatal("acknowledgement was not applied")
+	}
+	path := filepath.Join(home, ".cherrystudio", "doctor", "notice.json")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("notice mode = %v", info.Mode().Perm())
+	}
+
+	second, err := New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !second.Snapshot().NoticeAck {
+		t.Fatal("acknowledgement did not persist")
+	}
+
+	if err := os.WriteFile(path, []byte(`{"version":"notice-v0","acknowledgedAt":"2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	third, err := New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.Snapshot().NoticeAck {
+		t.Fatal("an outdated notice version should be shown again")
+	}
+}

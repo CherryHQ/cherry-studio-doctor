@@ -117,9 +117,36 @@ type Activity struct {
 	Text    string `json:"text,omitempty"`
 }
 
+// NoticeVersion identifies the informed-use notice shown on the start screen.
+// Bump it whenever the notice text or the disclosed behavior changes.
+const NoticeVersion = "notice-v1"
+
+type noticeState struct {
+	Version        string `json:"version"`
+	AcknowledgedAt string `json:"acknowledgedAt"`
+}
+
+func noticePath(home string) string {
+	return filepath.Join(home, ".cherrystudio", "doctor", "notice.json")
+}
+
+func noticeAcknowledgedAt(home string) bool {
+	data, err := os.ReadFile(noticePath(home))
+	if err != nil {
+		return false
+	}
+	var parsed noticeState
+	if json.Unmarshal(data, &parsed) != nil {
+		return false
+	}
+	return parsed.Version == NoticeVersion
+}
+
 type Snapshot struct {
 	Phase          Phase               `json:"phase"`
 	Locale         string              `json:"locale"`
+	NoticeVersion  string              `json:"noticeVersion"`
+	NoticeAck      bool                `json:"noticeAcknowledged"`
 	UserData       string              `json:"userData"`
 	UserDataSource string              `json:"userDataSource"`
 	Database       string              `json:"database"`
@@ -197,6 +224,7 @@ type Session struct {
 	permissions   *fileperm.View
 	journal       *sqliterepair.View
 	journalTried  bool
+	noticeAck     bool
 
 	subscribers map[chan []byte]struct{}
 	broadcast   chan struct{}
@@ -229,6 +257,7 @@ func New(cfg Config) (*Session, error) {
 		cfg:         cfg,
 		secrets:     redact.New(),
 		phase:       PhaseInit,
+		noticeAck:   noticeAcknowledgedAt(cfg.Home),
 		subscribers: map[chan []byte]struct{}{},
 		broadcast:   make(chan struct{}, 1),
 	}
@@ -237,6 +266,29 @@ func New(cfg Config) (*Session, error) {
 }
 
 func (s *Session) Config() Config { return s.cfg }
+
+// AcknowledgeNotice records that the user started from the informed-use notice,
+// so later launches show it collapsed until the notice version changes.
+func (s *Session) AcknowledgeNotice() {
+	path := noticePath(s.cfg.Home)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	data, err := json.Marshal(noticeState{Version: NoticeVersion, AcknowledgedAt: time.Now().UTC().Format(time.RFC3339)})
+	if err != nil {
+		return
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return
+	}
+	s.mu.Lock()
+	changed := !s.noticeAck
+	s.noticeAck = true
+	s.mu.Unlock()
+	if changed {
+		s.emit()
+	}
+}
 
 func (s *Session) Secrets() *redact.Secrets { return s.secrets }
 
@@ -362,6 +414,8 @@ func (s *Session) snapshotLocked() Snapshot {
 	return Snapshot{
 		Phase:          s.phase,
 		Locale:         s.cfg.Locale,
+		NoticeVersion:  NoticeVersion,
+		NoticeAck:      s.noticeAck,
 		UserData:       s.userData,
 		UserDataSource: s.dataSource,
 		Database:       s.dbPath,
