@@ -351,17 +351,13 @@ func (s *Session) clearFailure() {
 
 func (s *Session) emit() {
 	s.mu.Lock()
-	data := s.snapshotLocked()
-	subs := make([]chan []byte, 0, len(s.subscribers))
-	for channel := range s.subscribers {
-		subs = append(subs, channel)
-	}
-	s.mu.Unlock()
-	encoded, err := json.Marshal(data)
+	defer s.mu.Unlock()
+	encoded, err := json.Marshal(s.snapshotLocked())
 	if err != nil {
 		return
 	}
-	for _, channel := range subs {
+	// Sending under the lock keeps Unsubscribe from closing a channel mid-send.
+	for channel := range s.subscribers {
 		select {
 		case channel <- encoded:
 		default:

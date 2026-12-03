@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
@@ -25,13 +26,22 @@ import (
 //go:embed ui/*
 var uiFS embed.FS
 
+// idleShutdownDelay lets a reload or a second tab reconnect before the last
+// disconnected page shuts the service down.
+var idleShutdownDelay = 5 * time.Second
+
 type Server struct {
-	session  *session.Session
-	token    string
-	listener net.Listener
-	http     *http.Server
-	port     int
-	quit     func()
+	session    *session.Session
+	token      string
+	listener   net.Listener
+	http       *http.Server
+	port       int
+	quit       func()
+	watch      chan []byte
+	clientsMu  sync.Mutex
+	clients    int
+	seenClient bool
+	idleTimer  *time.Timer
 }
 
 func New(current *session.Session, quit func()) (*Server, error) {
@@ -76,6 +86,10 @@ func (s *Server) Start() (string, error) {
 	go func() {
 		_ = s.http.Serve(listener)
 	}()
+	// Phase changes re-arm the idle shutdown so a repair that outlives its
+	// page stops the service only after the write phases finish.
+	s.watch = s.session.Subscribe()
+	go s.watchIdle(s.watch)
 	return s.URL(), nil
 }
 
@@ -88,11 +102,80 @@ func (s *Server) Port() int { return s.port }
 func (s *Server) Token() string { return s.token }
 
 func (s *Server) Stop() {
+	s.clientsMu.Lock()
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+	s.clientsMu.Unlock()
+	if s.watch != nil {
+		s.session.Unsubscribe(s.watch)
+		s.watch = nil
+	}
 	if s.http != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = s.http.Shutdown(ctx)
 	}
+}
+
+func (s *Server) watchIdle(channel chan []byte) {
+	for range channel {
+		s.armIdleShutdown()
+	}
+}
+
+func (s *Server) clientOpened() {
+	s.clientsMu.Lock()
+	s.clients++
+	s.seenClient = true
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+	s.clientsMu.Unlock()
+}
+
+func (s *Server) clientClosed() {
+	s.clientsMu.Lock()
+	s.clients--
+	empty := s.clients <= 0
+	s.clientsMu.Unlock()
+	if empty {
+		s.armIdleShutdown()
+	}
+}
+
+func (s *Server) armIdleShutdown() {
+	s.clientsMu.Lock()
+	defer s.clientsMu.Unlock()
+	if s.idleTimer != nil || !s.seenClient || s.clients > 0 {
+		return
+	}
+	s.idleTimer = time.AfterFunc(idleShutdownDelay, s.shutdownWhenIdle)
+}
+
+func (s *Server) shutdownWhenIdle() {
+	s.clientsMu.Lock()
+	s.idleTimer = nil
+	quit := s.seenClient && s.clients == 0
+	s.clientsMu.Unlock()
+	if !quit || writePhase(s.session.Snapshot().Phase) {
+		return
+	}
+	if s.quit != nil {
+		s.quit()
+	}
+}
+
+// writePhase reports phases that must not be interrupted by a closed page.
+func writePhase(phase session.Phase) bool {
+	switch phase {
+	case session.PhaseDiagnose, session.PhaseValidating,
+		session.PhaseBackup, session.PhaseRepair, session.PhaseVerify:
+		return true
+	}
+	return false
 }
 
 func (s *Server) security(next http.Handler) http.Handler {
@@ -176,6 +259,8 @@ func (s *Server) handleEvents(writer http.ResponseWriter, request *http.Request)
 		http.Error(writer, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	s.clientOpened()
+	defer s.clientClosed()
 	writer.Header().Set("Content-Type", "text/event-stream")
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.Header().Set("Connection", "keep-alive")

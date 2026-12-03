@@ -271,3 +271,78 @@ func TestReportIsUnavailableBeforeAPrepare(t *testing.T) {
 		t.Fatalf("status = %d", response.StatusCode)
 	}
 }
+
+func TestServerShutsDownAfterLastPageDisconnects(t *testing.T) {
+	previous := idleShutdownDelay
+	idleShutdownDelay = 100 * time.Millisecond
+	t.Cleanup(func() { idleShutdownDelay = previous })
+
+	quits := make(chan struct{}, 1)
+	current, err := session.New(session.Config{
+		Platform:   paths.Linux,
+		Home:       t.TempDir(),
+		Env:        map[string]string{},
+		SessionDir: filepath.Join(t.TempDir(), "doctor-session"),
+		Headless:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := New(current, func() {
+		select {
+		case quits <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Stop)
+
+	select {
+	case <-quits:
+		t.Fatal("shut down before any page connected")
+	case <-time.After(250 * time.Millisecond):
+	}
+
+	closeFirst := openEvents(t, server)
+	closeFirst()
+	time.Sleep(30 * time.Millisecond)
+	closeSecond := openEvents(t, server)
+	select {
+	case <-quits:
+		t.Fatal("shut down while a page was connected again")
+	case <-time.After(200 * time.Millisecond):
+	}
+	closeSecond()
+
+	select {
+	case <-quits:
+	case <-time.After(2 * time.Second):
+		t.Fatal("service did not shut down after the last page closed")
+	}
+}
+
+func openEvents(t *testing.T, server *Server) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	request := server.request(t, http.MethodGet, "/api/events", nil, true).WithContext(ctx)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		response.Body.Close()
+		cancel()
+		t.Fatalf("events status = %d", response.StatusCode)
+	}
+	go io.Copy(io.Discard, response.Body)
+	return func() {
+		cancel()
+		response.Body.Close()
+	}
+}
