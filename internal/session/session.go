@@ -1417,7 +1417,11 @@ func (s *Session) startBusy(ctx context.Context) error {
 			"Cherry Studio 之外的进程正在使用数据库。请关闭它，然后重新诊断。",
 		))
 	}
-	targets := occupancy.TerminateTargets(view, true)
+	// Holders are attributable on macOS and Linux and are the only processes
+	// that can block startup, so cleanups there stay limited to them. Windows
+	// cannot attribute an open file to a process, so it falls back to ending
+	// every Cherry Studio process it found.
+	targets := occupancy.TerminateTargets(view, view.Partial)
 
 	s.phaseSet(PhaseRepair)
 	s.mu.Lock()

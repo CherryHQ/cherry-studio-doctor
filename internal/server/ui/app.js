@@ -57,7 +57,6 @@
       busyDesc:
         '以下进程仍打开着 Cherry Studio 数据库，导致应用无法启动。确认后，Doctor 会先请它们正常退出，必要时再强制结束。',
       busyHolders: '占用数据库的进程',
-      busyResidual: '将同时结束的残留进程',
       busyBlockedDesc:
         '有进程占用数据库，其中一些不属于 Cherry Studio。Doctor 无法结束它们，需要你先手动关闭。',
       busyForeign: '这些进程不属于 Cherry Studio，Doctor 不会结束它们。请先手动关闭，然后重新诊断。',
@@ -260,7 +259,6 @@
       busyDesc:
         'These processes still have the Cherry Studio database open, so the app cannot start. After you confirm, Doctor asks them to exit and forces the ones that ignore the request.',
       busyHolders: 'Processes holding the database',
-      busyResidual: 'Leftover processes that will also be ended',
       busyBlockedDesc:
         'Processes hold the database, and some of them are not Cherry Studio. Doctor will not end those, so close them first.',
       busyForeign: 'These processes are not Cherry Studio, so Doctor will not end them. Close them, then diagnose again.',
@@ -923,13 +921,11 @@
     const foreign = holders.filter((entry) => !entry.cherry)
     const blocked = Boolean(busy.blocked)
     const holdersTitle = blocked ? t('busyBlockedDesc') : partial ? t('busyPartial') : t('busyDesc')
-    // Foreign holders are repeated in the warning block below; keep them out
-    // of the main list so the same process is not shown twice.
-    const holderRows = busyProcessRows(blocked ? holders.filter((entry) => entry.cherry) : holders)
-    const residualBlock =
-      residual.length && !blocked
-        ? `<p class="hint">${esc(t('busyResidual'))}</p><dl class="kv">${busyProcessRows(residual)}</dl>`
-        : ''
+    // Holders are the only cleanup targets where the platform can attribute
+    // open files; elsewhere the residual Cherry processes stand in for them.
+    // Foreign holders are repeated in the warning block below.
+    const listed = blocked ? holders.filter((entry) => entry.cherry) : partial ? residual : holders
+    const holderRows = busyProcessRows(listed)
     const foreignBlock = blocked
       ? `<div class="risk-warning">${ICONS.alert}<span>${esc(t('busyForeign'))}</span></div>
          <dl class="kv">${busyProcessRows(foreign)}</dl>
@@ -944,7 +940,6 @@
         <div><h2 class="card-title">${esc(t('busyTitle'))}</h2><p class="card-desc">${esc(holdersTitle)}</p></div>
       </div>
       ${holderRows ? `<p class="hint">${esc(t('busyHolders'))}</p><dl class="kv">${holderRows}</dl>` : ''}
-      ${residualBlock}
       ${foreignBlock}
     </section>`
   }

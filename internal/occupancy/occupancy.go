@@ -59,6 +59,8 @@ func Inspect(options Options) View {
 
 	seen := map[int]bool{}
 	if raw, err := holders(paths); err != nil {
+		// Only a failed holder scan makes attribution unreliable; a failed
+		// process scan merely hides residual entries.
 		view.Partial = true
 	} else {
 		for _, entry := range raw {
@@ -71,9 +73,7 @@ func Inspect(options Options) View {
 		}
 	}
 
-	if all, err := processes(); err != nil {
-		view.Partial = true
-	} else {
+	if all, err := processes(); err == nil {
 		for _, entry := range all {
 			if entry.PID <= 1 || excluded[entry.PID] || seen[entry.PID] {
 				continue
