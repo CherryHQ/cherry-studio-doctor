@@ -9,12 +9,10 @@
       quit: '关闭 Doctor 服务',
       quitConfirm: '关闭后此页面将无法继续使用。确定关闭？',
       steps: { diagnose: '诊断', model: '模型', confirm: '确认', repair: '修复', verify: '验证' },
-      startTitle: '修复 Cherry Studio 启动失败',
+      startTitle: 'Cherry Studio 诊断工具',
       startBody:
         'Doctor 会在本机检查数据库、日志与启动配置，并调用你已配置的模型给出最小修复。所有操作可撤销，修复前会先创建备份。',
       start: '开始诊断',
-      startNote:
-        'Doctor 在本机运行，API Key 不会离开这台电脑，也不会写入报告；诊断时会把日志片段和数据库查询结果发送给你选择的模型服务商。',
       launchReason: 'Cherry Studio 启动时报告的问题：',
       healthyTitle: 'Cherry Studio 可以正常启动',
       healthyDesc: '启动检查已通过，没有发现需要修复的启动问题。',
@@ -246,12 +244,10 @@
         repair: 'Repair',
         verify: 'Verify'
       },
-      startTitle: 'Repair a Cherry Studio startup failure',
+      startTitle: 'Cherry Studio Doctor',
       startBody:
         'Doctor inspects the database, logs, and boot configuration on this machine, then asks one of your configured models for the smallest safe fix. Every change can be rolled back, and a backup is created first.',
       start: 'Start diagnosis',
-      startNote:
-        'Doctor runs locally. API keys never leave this machine and are never written to the report; log excerpts and database query results go to the model provider you choose.',
       launchReason: 'Cherry Studio reported this startup problem:',
       healthyTitle: 'Cherry Studio starts normally',
       healthyDesc: 'The startup check passed and found no startup problem to repair.',
@@ -775,7 +771,6 @@
           ${esc(t('start'))}
         </button>
       </div>
-      <div class="hero-note">${ICONS.info}<span>${esc(t('startNote'))}</span></div>
     </section>`
   }
 
