@@ -9,11 +9,40 @@
       quit: '关闭 Doctor 服务',
       quitConfirm: '关闭后此页面将无法继续使用。确定关闭？',
       steps: { diagnose: '诊断', model: '模型', confirm: '确认', repair: '修复', verify: '验证' },
-      startTitle: 'Cherry Studio 诊断工具',
+      startTitle: 'Cherry Studio Doctor',
       startBody:
-        'Doctor 会在本机检查数据库、日志与启动配置，并调用你已配置的模型给出最小修复。所有操作可撤销，修复前会先创建备份。',
+        'Doctor 会在本机检查数据库、日志与启动配置，并在需要时调用你已配置的模型给出最小修复。修复前会先创建备份，验证失败会自动回滚。',
       start: '开始诊断',
       launchReason: 'Cherry Studio 启动时报告的问题：',
+      noticeTitle: '使用须知',
+      noticeSub: '数据与风险告知',
+      noticeLink: '使用须知与数据风险',
+      noticeConsentBefore: '点击“开始诊断”即表示你已了解',
+      noticeConsentAfter: '。',
+      noticeClose: '关闭',
+      noticeDismiss: '知道了',
+      noticeItems: [
+        {
+          title: 'Doctor 是什么',
+          text: '应用外修复工具。当 Cherry Studio 无法启动或数据异常时，它在本地诊断数据、创建备份、执行修复，并验证应用能否重新启动。'
+        },
+        {
+          title: '会读取什么',
+          text: '用户数据目录中的数据库、日志、启动配置和恢复日志，以及路径、进程占用、文件权限、可用空间等系统信息。诊断阶段只读。'
+        },
+        {
+          title: '哪些数据会离开本机',
+          text: '只有使用 AI 修复时，Doctor 才会把诊断结果和模型读取的文件内容、查询结果发送给你选择的模型服务，发送前会替换其中的 API Key。聊天记录等其他内容不会被自动删减。除调用该模型服务外，Doctor 不会上传数据，也不会在修复时下载其他程序。'
+        },
+        {
+          title: '会修改什么',
+          text: '开始诊断时，Doctor 可能启动 Cherry Studio 一次以确认能否正常运行（从启动失败界面打开时会跳过这一步）。需要修复时，会先创建备份（默认标准备份），然后可能修改数据库内容或文件权限、回滚残留日志或 WAL、结束占用数据库的进程，或恢复未完成的备份替换。AI 只在沙盒副本上操作，由 Doctor 校验后写入；验证时会再次启动 Cherry Studio。清理临时文件时默认保留备份。'
+        },
+        {
+          title: '风险与限制',
+          text: 'AI 可能判断错误，修复不保证成功。回滚会恢复到备份时的状态，之后产生的改动会丢失；日志或 WAL 恢复可能丢弃只存在于损坏 WAL 中的事务；结束进程可能丢失未保存内容；备份范围外的文件无法恢复。请先退出 Cherry Studio，不要删除备份。'
+        }
+      ],
       healthyTitle: 'Cherry Studio 可以正常启动',
       healthyDesc: '启动检查已通过，没有发现需要修复的启动问题。',
       healthyContinue: '仍然检查并修复',
@@ -246,9 +275,38 @@
       },
       startTitle: 'Cherry Studio Doctor',
       startBody:
-        'Doctor inspects the database, logs, and boot configuration on this machine, then asks one of your configured models for the smallest safe fix. Every change can be rolled back, and a backup is created first.',
+        'Doctor inspects the database, logs, and boot configuration on this machine and, when needed, asks one of your configured models for the smallest safe fix. It creates a backup first and rolls back automatically if verification fails.',
       start: 'Start diagnosis',
       launchReason: 'Cherry Studio reported this startup problem:',
+      noticeTitle: 'Before you start',
+      noticeSub: 'Data use and risk notice',
+      noticeLink: 'data use and risk notice',
+      noticeConsentBefore: ' Starting the diagnosis means you have read the ',
+      noticeConsentAfter: '.',
+      noticeClose: 'Close',
+      noticeDismiss: 'Got it',
+      noticeItems: [
+        {
+          title: 'What Doctor is',
+          text: 'An out-of-app repair tool. When Cherry Studio cannot start or its data is damaged, it diagnoses the data locally, creates a backup, performs the repair, and verifies that the app starts again.'
+        },
+        {
+          title: 'What it reads',
+          text: 'The database, logs, boot configuration, and restore journal in your user data directory, plus system details such as paths, process locks, file permissions, and free space. Diagnosis is read-only.'
+        },
+        {
+          title: 'What leaves this machine',
+          text: 'Only when you use AI repair does Doctor send the diagnosis and the file contents or query results the model reads to the model service you choose, with API keys replaced before sending. Other content, such as chat history, is not automatically trimmed. Apart from that model service, Doctor uploads nothing and downloads nothing during repair.'
+        },
+        {
+          title: 'What it changes',
+          text: 'During diagnosis, Doctor may start Cherry Studio once to confirm it runs (skipped when Doctor is opened from the startup-failure screen). When a repair is needed, a backup is created first (standard by default); the repair may then change database contents or file permissions, roll back a leftover journal or WAL, end processes holding the database, or finish an interrupted backup swap. The AI works only on a sandbox copy, and Doctor applies the result after verification; verification restarts Cherry Studio. Cleaning up temporary files keeps the backup.'
+        },
+        {
+          title: 'Risks and limits',
+          text: 'The AI can be wrong, and repair is not guaranteed. Rollback restores the backup, so changes made after it are lost; journal or WAL recovery may discard transactions that existed only in a damaged WAL; ending processes may lose unsaved work; files outside the backup scope cannot be restored. Quit Cherry Studio first and do not delete the backup.'
+        }
+      ],
       healthyTitle: 'Cherry Studio starts normally',
       healthyDesc: 'The startup check passed and found no startup problem to repair.',
       healthyContinue: 'Check and repair anyway',
@@ -587,6 +645,9 @@
     el('quitButton').textContent = t('quit')
     el('menuButton').setAttribute('aria-label', t('menu'))
     el('menuButton').setAttribute('title', t('menu'))
+    const noticeClose = el('noticeClose')
+    if (noticeClose) noticeClose.setAttribute('aria-label', t('noticeClose'))
+    fillNotice()
   }
 
   function phrase() {
@@ -735,7 +796,7 @@
           </button>`
         : next
           ? `<button class="button secondary" id="nextStep">${esc(t('nextStep'))}</button>`
-          : `<button class="button quit-service">${esc(t('quit'))}</button>`
+          : `<button class="button secondary quit-service">${esc(t('quit'))}</button>`
       blocks.push(`<div class="step-nav">
         <button class="button secondary" id="prevStep" ${stepNeighbor(-1) ? '' : 'disabled'}>${esc(t('prevStep'))}</button>
         ${action}
@@ -759,11 +820,20 @@
       : ''
   }
 
+  function fillNotice() {
+    const list = el('noticeList')
+    if (!list) return
+    const items = t('noticeItems')
+    list.innerHTML = (Array.isArray(items) ? items : [])
+      .map((item) => `<li><strong>${esc(item.title)}</strong><span>${esc(item.text)}</span></li>`)
+      .join('')
+  }
+
   function hero() {
     return `<section class="card hero">
       <div class="hero-icon"><img src="/logo.png" alt="" /></div>
       <h1>${esc(t('startTitle'))}</h1>
-      <p>${esc(t('startBody'))}</p>
+      <p>${esc(t('startBody'))}${esc(t('noticeConsentBefore'))}<button type="button" class="notice-link" id="noticeLink">${esc(t('noticeLink'))}</button>${esc(t('noticeConsentAfter'))}</p>
       ${launchNote()}
       <div class="actions">
         <button class="button" id="prepareButton" ${busyAction === 'prepare' ? 'disabled' : ''}>
@@ -775,15 +845,17 @@
   }
 
   function healthyCard() {
-    const detail = state.startupDetail ? `<p class="card-desc">${esc(state.startupDetail)}</p>` : ''
+    const detail = state.startupDetail
+      ? `<p class="hero-status"><span class="status-dot"></span><span>${esc(state.startupDetail)}</span></p>`
+      : ''
     return `<section class="card hero">
-      <div class="hero-icon">${ICONS.check}</div>
+      <div class="hero-icon success">${ICONS.check}</div>
       <h1>${esc(t('healthyTitle'))}</h1>
       <p>${esc(t('healthyDesc'))}</p>
       ${detail}
       <div class="actions">
         <button class="button quit-service">${esc(t('quit'))}</button>
-        <button class="button ghost" id="continueButton" ${busyAction === 'prepare' ? 'disabled' : ''}>
+        <button class="button secondary" id="continueButton" ${busyAction === 'prepare' ? 'disabled' : ''}>
           ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}
           ${esc(t('healthyContinue'))}
         </button>
@@ -813,14 +885,16 @@
     const view = activeView()
     const viewIndex = steps.findIndex((step) => step.id === view)
     const navigable = !isBusy(state)
+    const failedPhase = phaseOf(state) === 'failed'
     el('steps').innerHTML = steps
       .map((step, index) => {
         // Rail follows the viewed step, so later steps stay unstarted until
         // the user advances past the earlier results.
-        const status = viewIndex >= 0 && index > viewIndex ? 'pending' : step.status || 'pending'
+        let status = viewIndex >= 0 && index > viewIndex ? 'pending' : step.status || 'pending'
+        if (failedPhase && status === 'active') status = 'failed'
         const canOpen = navigable && (step.status || 'pending') !== 'pending'
         return `<li class="step ${status} ${canOpen ? 'nav' : ''} ${view === step.id ? 'viewing' : ''}" data-step="${esc(step.id)}">
-          <span class="step-dot">${status === 'done' ? ICONS.check : index + 1}</span>
+          <span class="step-dot">${status === 'done' ? ICONS.check : status === 'failed' ? ICONS.x : index + 1}</span>
           <span class="step-label">${esc(labels[step.id] || step.id)}</span>
         </li>`
       })
@@ -1406,6 +1480,13 @@
     document.querySelectorAll('.quit-service').forEach((button) => {
       button.addEventListener('click', quitService)
     })
+    const noticeLink = el('noticeLink')
+    if (noticeLink) {
+      noticeLink.addEventListener('click', () => {
+        fillNotice()
+        el('noticeDialog').showModal()
+      })
+    }
     document.querySelectorAll('#steps .step.nav').forEach((node) => {
       node.addEventListener('click', () => {
         viewStep = node.dataset.step
@@ -1760,6 +1841,21 @@
   el('quitButton').addEventListener('click', () => {
     closeMenu()
     void quitService()
+  })
+
+  const noticeDialog = el('noticeDialog')
+  const dismissNotice = () => noticeDialog.close()
+  el('noticeClose').addEventListener('click', dismissNotice)
+  el('noticeDismiss').addEventListener('click', dismissNotice)
+  noticeDialog.addEventListener('click', (event) => {
+    if (event.target !== noticeDialog) return
+    const box = noticeDialog.getBoundingClientRect()
+    const inside =
+      event.clientX >= box.left &&
+      event.clientX <= box.right &&
+      event.clientY >= box.top &&
+      event.clientY <= box.bottom
+    if (!inside) dismissNotice()
   })
 
   void bootstrap()

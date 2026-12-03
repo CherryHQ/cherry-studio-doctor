@@ -43,6 +43,20 @@
       </main>
     </div>
 
+    <dialog class="notice-dialog" id="noticeDialog" aria-labelledby="noticeDialogTitle">
+      <div class="notice-dialog-head">
+        <div>
+          <h2 id="noticeDialogTitle" data-i18n="noticeTitle">使用须知</h2>
+          <p class="notice-sub" data-i18n="noticeSub">数据与风险告知</p>
+        </div>
+        <button class="notice-close" id="noticeClose" type="button" aria-label="关闭">×</button>
+      </div>
+      <ul class="notice-list" id="noticeList"></ul>
+      <div class="notice-dialog-actions">
+        <button class="button" id="noticeDismiss" type="button" data-i18n="noticeDismiss">知道了</button>
+      </div>
+    </dialog>
+
     <div class="toast" id="toast" role="status" aria-live="assertive"></div>
     <script src="/app.js"></script>
   </body>
