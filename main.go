@@ -211,7 +211,7 @@ func runHeadless(current *session.Session, opts options) error {
 	if snapshot.Phase == session.PhaseHealthy {
 		return nil
 	}
-	if len(snapshot.Candidates) == 0 && snapshot.Recovery == nil {
+	if len(snapshot.Candidates) == 0 && snapshot.Recovery == nil && snapshot.Busy == nil {
 		return fmt.Errorf("no model candidates")
 	}
 	modelLabel := opts.model

@@ -17,19 +17,6 @@ type Launch struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
-func QuitRunningApp() {
-	var command *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		command = exec.Command("osascript", "-e", `tell application "Cherry Studio" to quit`)
-	case "windows":
-		command = exec.Command("taskkill", "/IM", "Cherry Studio.exe")
-	default:
-		command = exec.Command("pkill", "-f", "Cherry Studio")
-	}
-	_ = command.Run()
-}
-
 func LaunchApp(executable string) Launch {
 	if executable != "" {
 		if _, err := os.Stat(executable); err != nil {
@@ -145,8 +132,11 @@ func Boot(executable string, seconds int, logCheck func() bool) Result {
 	if seconds <= 0 {
 		return Result{OK: true, Detail: "Boot verification skipped."}
 	}
-	QuitRunningApp()
-	time.Sleep(1500 * time.Millisecond)
+	// Never end a running app to make room for a probe: the user may have just
+	// opened it, and killing it would hide the real startup outcome.
+	if IsAlive("", 0) {
+		return Result{OK: true, Detail: "Cherry Studio is already running; launch verification was skipped"}
+	}
 	launch := LaunchApp(executable)
 	if !launch.Started {
 		detail := launch.Detail

@@ -16,6 +16,7 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/cleanup"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/ledger"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/occupancy"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/preflight"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/proc"
@@ -144,6 +145,7 @@ type Snapshot struct {
 	StartupDetail  string              `json:"startupDetail,omitempty"`
 	LaunchReason   string              `json:"launchReason,omitempty"`
 	Recovery       *RecoveryView       `json:"recovery,omitempty"`
+	Busy           *occupancy.View     `json:"busy,omitempty"`
 	StartedAt      string              `json:"startedAt,omitempty"`
 	Error          string              `json:"error,omitempty"`
 	FailureKind    string              `json:"failureKind,omitempty"`
@@ -187,6 +189,7 @@ type Session struct {
 	finishedAt    string
 	recovery      *restore.StrandedPlan
 	recoveryApply *restore.ApplyResult
+	busy          *occupancy.View
 
 	subscribers map[chan []byte]struct{}
 	broadcast   chan struct{}
@@ -330,6 +333,13 @@ func (s *Session) snapshotLocked() Snapshot {
 			Live:         s.recovery.LivePath,
 		}
 	}
+	var busy *occupancy.View
+	if s.busy != nil {
+		copied := *s.busy
+		copied.Holders = append([]occupancy.Process(nil), s.busy.Holders...)
+		copied.Residual = append([]occupancy.Process(nil), s.busy.Residual...)
+		busy = &copied
+	}
 	return Snapshot{
 		Phase:          s.phase,
 		Locale:         s.cfg.Locale,
@@ -360,6 +370,7 @@ func (s *Session) snapshotLocked() Snapshot {
 		StartupDetail:  s.startup,
 		LaunchReason:   s.cfg.LaunchReason,
 		Recovery:       recovery,
+		Busy:           busy,
 		StartedAt:      s.startedAt,
 		Error:          s.lastError,
 		FailureKind:    s.failureKind,
@@ -428,11 +439,19 @@ func (s *Session) Unsubscribe(channel chan []byte) {
 // awaitParent waits for the Cherry Studio process that launched Doctor to exit
 // so the database is not copied while the app still has it open. The repair page
 // is already served at this point; the wait is visible instead of a blank window.
-func (s *Session) awaitParent(ctx context.Context) error {
+func (s *Session) awaitParent(ctx context.Context, view occupancy.View) error {
 	if s.cfg.ParentPID <= 0 {
 		return nil
 	}
 	s.phaseSet(PhaseWaiting)
+	if parentHolds(view, s.cfg.ParentPID) {
+		s.addActivity(Activity{
+			Kind:    "step",
+			Summary: s.text("Cherry Studio is still running and holds the database. Doctor can end it after you confirm.", "Cherry Studio 仍在运行并占用数据库，确认后 Doctor 可以结束它。"),
+			OK:      true,
+		})
+		return nil
+	}
 	s.addActivity(Activity{
 		Kind:    "step",
 		Summary: s.text("Waiting for Cherry Studio to exit before reading data", "正在等待 Cherry Studio 退出，以便安全读取数据"),
@@ -461,23 +480,85 @@ func (s *Session) awaitParent(ctx context.Context) error {
 	return nil
 }
 
+func parentHolds(view occupancy.View, pid int) bool {
+	for _, entry := range view.Holders {
+		if entry.PID == pid && entry.Write {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Session) inspectOccupancy(dbPath string) occupancy.View {
+	return occupancy.Inspect(occupancy.Options{
+		DBPath:     dbPath,
+		Executable: s.cfg.Executable,
+	})
+}
+
+// busyEligible only claims the busy flow when Doctor knows the app failed to
+// start (launcher flags or a forced check); a manually opened Doctor must not
+// offer to end a healthy running app.
+func (s *Session) busyEligible(view occupancy.View, force bool) bool {
+	if !s.cfg.SkipBootCheck && s.cfg.ParentPID <= 0 && !force {
+		return false
+	}
+	for _, entry := range view.Holders {
+		if entry.Write {
+			return true
+		}
+	}
+	return view.Partial && len(view.Residual) > 0
+}
+
+func (s *Session) enterBusy(userData, dbPath string, view occupancy.View) {
+	evidence := occupancy.Label(view.Holders)
+	if evidence == "" {
+		evidence = occupancy.Label(view.Residual)
+	}
+	summary := s.text(
+		fmt.Sprintf("%d process(es) are holding the database open, so Cherry Studio cannot start.", len(view.Holders)),
+		fmt.Sprintf("有 %d 个进程正在占用数据库，Cherry Studio 无法启动。", len(view.Holders)),
+	)
+	if view.Partial {
+		summary = s.text(
+			"Leftover Cherry Studio processes may still hold the database open.",
+			"残留的 Cherry Studio 进程可能仍占用数据库。",
+		)
+	}
+	s.mu.Lock()
+	s.busy = &view
+	s.findings = append(s.findings, model.Finding{Category: "database-busy", Severity: model.SeverityError, Summary: summary, Evidence: evidence})
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "finding", Name: "database-busy", Summary: summary, OK: false})
+
+	fingerprint, _ := preflight.Fingerprint(dbPath)
+	s.mu.Lock()
+	s.ledger = ledger.Create(s.cfg.SessionDir, userData, dbPath, s.cfg.BackupMode, fingerprint)
+	_ = ledger.Save(s.ledger)
+	s.mu.Unlock()
+
+	s.addActivity(Activity{
+		Kind:    "step",
+		Summary: s.text("Ending the occupying processes needs no model and does not change the database.", "结束占用进程不需要模型，也不会修改数据库。"),
+		OK:      true,
+	})
+	s.phaseSet(PhaseReady)
+}
+
 func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	phase := s.phase
 	s.mu.Unlock()
-	if phase != PhaseInit && phase != PhaseFailed && !(phase == PhaseHealthy && force) {
+	if phase != PhaseInit && phase != PhaseFailed && !((phase == PhaseHealthy || phase == PhaseReady) && force) {
 		return fmt.Errorf("session is in phase %s", phase)
 	}
 
 	s.clearFailure()
-	if err := s.awaitParent(ctx); err != nil {
-		return err
-	}
-	s.phaseSet(PhaseDiagnose)
 	s.mu.Lock()
-	s.startup = ""
+	s.busy = nil
+	s.recovery = nil
 	s.mu.Unlock()
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Locating Cherry Studio data", "正在定位 Cherry Studio 数据"), OK: true})
 
 	resolved := paths.Locate(s.cfg.Platform, s.cfg.Home, s.cfg.Env, s.cfg.Executable, s.cfg.UserData)
 	if resolved.Selected == nil {
@@ -506,6 +587,17 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	s.dbPath = dbPath
 	s.mu.Unlock()
+
+	if err := s.awaitParent(ctx, s.inspectOccupancy(dbPath)); err != nil {
+		return err
+	}
+
+	s.phaseSet(PhaseDiagnose)
+	s.mu.Lock()
+	s.startup = ""
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Locating Cherry Studio data", "正在定位 Cherry Studio 数据"), OK: true})
+
 	s.log(s.text("User data: ", "用户数据目录：") + userData + " (" + string(resolved.Selected.Source) + ")")
 	s.log(s.text("Database: ", "数据库：") + dbPath)
 	if len(sources) > 1 {
@@ -580,6 +672,12 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.mu.Unlock()
 	for _, finding := range findings {
 		s.addActivity(Activity{Kind: "finding", Name: finding.Category, Summary: finding.Summary, OK: finding.Severity != model.SeverityError})
+	}
+
+	busyView := s.inspectOccupancy(dbPath)
+	if s.busyEligible(busyView, force) {
+		s.enterBusy(userData, dbPath, busyView)
+		return nil
 	}
 
 	if !force {
@@ -945,7 +1043,14 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 
 	s.mu.Lock()
 	recovery := s.recovery
+	busy := s.busy
 	s.mu.Unlock()
+	if busy != nil {
+		if busy.Blocked {
+			return errors.New(s.text("Close the other programs that use the database, then diagnose again.", "请先关闭其他占用数据库的程序，然后重新诊断。"))
+		}
+		return s.startBusy(runCtx)
+	}
 	if recovery != nil {
 		return s.startRecovery(runCtx)
 	}
@@ -1279,6 +1384,132 @@ func (s *Session) startRecovery(ctx context.Context) error {
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Recovery verified", "恢复已通过验证"), OK: true})
 	s.writeReport("succeeded")
 	return nil
+}
+
+// startBusy ends the processes that hold or may hold the database, then
+// relaunches the app. It never edits the database, so there is nothing to
+// back up or roll back.
+func (s *Session) startBusy(ctx context.Context) error {
+	s.mu.Lock()
+	dbPath := s.dbPath
+	s.startedAt = model.Now()
+	s.mu.Unlock()
+
+	cancelText := s.text("The cleanup was cancelled.", "清理已取消。")
+	cancelled := func() error {
+		s.setFailure("cancelled", cancelText)
+		s.markFailed(cancelText)
+		s.phaseSet(PhaseFailed)
+		s.writeReport("failed")
+		return ctx.Err()
+	}
+	if ctx.Err() != nil {
+		return cancelled()
+	}
+
+	view := s.inspectOccupancy(dbPath)
+	s.mu.Lock()
+	s.busy = &view
+	s.mu.Unlock()
+	if view.Blocked {
+		return s.failBusy(s.text(
+			"A program outside Cherry Studio is using the database. Close it, then diagnose again.",
+			"Cherry Studio 之外的进程正在使用数据库。请关闭它，然后重新诊断。",
+		))
+	}
+	targets := occupancy.TerminateTargets(view, true)
+
+	s.phaseSet(PhaseRepair)
+	s.mu.Lock()
+	if s.ledger != nil && (s.ledger.State == ledger.Preflight || s.ledger.State == ledger.Backup) {
+		_ = s.ledger.Transition(ledger.Running, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+
+	if len(targets) == 0 {
+		s.addActivity(Activity{Kind: "step", Summary: s.text("No Cherry Studio process is holding the database anymore.", "已经没有任何 Cherry Studio 进程占用数据库。"), OK: true})
+	}
+
+	ended := 0
+	for _, entry := range targets {
+		if ctx.Err() != nil {
+			return cancelled()
+		}
+		name := entry.Name
+		if name == "" {
+			name = "Cherry Studio"
+		}
+		s.addActivity(Activity{Kind: "step", Summary: fmt.Sprintf(s.text("Ending %s (PID %d)…", "正在结束 %s（PID %d）…"), name, entry.PID)})
+		forced, err := occupancy.Stop(entry, 6*time.Second)
+		if err != nil {
+			s.addActivity(Activity{Kind: "error", Summary: err.Error(), OK: false})
+			continue
+		}
+		ended++
+		if forced {
+			s.addActivity(Activity{Kind: "log", Summary: fmt.Sprintf(s.text("%s (PID %d) ignored the exit request and was forced to stop.", "%s（PID %d）未响应退出请求，已强制结束。"), name, entry.PID), OK: true})
+		}
+		s.addActivity(Activity{Kind: "step", Summary: fmt.Sprintf(s.text("%s (PID %d) has stopped.", "%s（PID %d）已结束。"), name, entry.PID), OK: true})
+	}
+	if ctx.Err() != nil {
+		return cancelled()
+	}
+
+	locked, probeErr := sqlitex.ProbeWrite(dbPath)
+	if probeErr == nil && locked {
+		current := s.inspectOccupancy(dbPath)
+		blockers := occupancy.ForeignHolders(current)
+		if len(blockers) == 0 {
+			blockers = current.Holders
+		}
+		detail := s.text("The database is still locked by another process.", "数据库仍被其他进程锁定。")
+		if len(blockers) > 0 {
+			detail = fmt.Sprintf(s.text("The database is still in use by %s. Close it, then diagnose again.", "数据库仍被 %s 占用。请关闭后重新诊断。"), occupancy.Label(blockers))
+		}
+		return s.failBusy(detail)
+	}
+
+	s.mu.Lock()
+	s.summary = fmt.Sprintf(s.text("Ended %d Cherry Studio process(es). The database was not modified.", "已结束 %d 个占用或残留的 Cherry Studio 进程。数据库没有被修改。"), ended)
+	s.mu.Unlock()
+
+	s.phaseSet(PhaseVerify)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
+	result := s.verify(ctx)
+	if ctx.Err() != nil {
+		return cancelled()
+	}
+	if !result.OK {
+		s.setFailure("not-applied", result.Detail)
+		s.markFailed(result.Detail)
+		s.phaseSet(PhaseFailed)
+		s.addActivity(Activity{Kind: "error", Summary: result.Detail, OK: false})
+		s.writeReport("failed")
+		return errors.New(result.Detail)
+	}
+
+	s.mu.Lock()
+	s.outcome = "succeeded"
+	s.finishedAt = model.Now()
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Succeeded, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.phaseSet(PhaseSucceeded)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("The database is free and Cherry Studio started.", "数据库占用已解除，Cherry Studio 已启动。"), OK: true})
+	s.writeReport("succeeded")
+	return nil
+}
+
+func (s *Session) failBusy(detail string) error {
+	s.setFailure("busy", detail)
+	s.markFailed(detail)
+	s.phaseSet(PhaseFailed)
+	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
+	s.writeReport("failed")
+	return errors.New(detail)
 }
 
 // Cancel stops an in-flight repair. If a change was already applied, the

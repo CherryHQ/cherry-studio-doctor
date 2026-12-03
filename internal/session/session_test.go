@@ -1,19 +1,26 @@
 package session
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CherryHQ/cherry-studio-doctor/internal/ledger"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/occupancy"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/proc"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/testdb"
 )
 
@@ -663,4 +670,131 @@ func TestBackupModeMustChangeBeforeStart(t *testing.T) {
 	if e.session.Snapshot().BackupMode != model.BackupFull {
 		t.Fatalf("mode = %s", e.session.Snapshot().BackupMode)
 	}
+}
+
+func TestHelperProcess(t *testing.T) {
+	path := os.Getenv("DOCTOR_HOLD_DB")
+	if path == "" {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		os.Exit(2)
+	}
+	defer file.Close()
+	time.Sleep(60 * time.Second)
+	os.Exit(0)
+}
+
+func TestBusyCleanupEndsTheHolderWithoutTouchingData(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	dbPath := e.databasePath()
+	before := fileDigest(t, dbPath)
+	holder := startDatabaseHolder(t, dbPath)
+
+	session, err := New(Config{
+		Platform:      paths.Linux,
+		Home:          t.TempDir(),
+		Env:           map[string]string{},
+		UserData:      e.userData,
+		SessionDir:    filepath.Join(t.TempDir(), "doctor-session"),
+		SkipRelaunch:  true,
+		SkipBootCheck: true,
+		Headless:      true,
+		Locale:        "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := session.Snapshot()
+	if snapshot.Phase != PhaseReady {
+		t.Fatalf("phase = %s, error = %s", snapshot.Phase, snapshot.Error)
+	}
+	if snapshot.Busy == nil || len(snapshot.Busy.Holders) == 0 {
+		t.Fatalf("busy view = %+v, findings = %+v", snapshot.Busy, snapshot.Findings)
+	}
+	found := false
+	for _, entry := range snapshot.Busy.Holders {
+		if entry.PID == holder.Process.Pid && entry.Cherry && entry.Write {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("holder not reported: %+v", snapshot.Busy.Holders)
+	}
+
+	if err := session.Start(t.Context(), StartRequest{Mode: model.BackupDB, Risk: "repair"}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot = session.Snapshot()
+	if snapshot.Phase != PhaseSucceeded {
+		t.Fatalf("phase = %s, failure = %s (%s)", snapshot.Phase, snapshot.FailureKind, snapshot.FailureDetail)
+	}
+	if snapshot.Backup != nil || snapshot.CanRollback {
+		t.Fatalf("a process-only cleanup must not create a backup: %+v", snapshot)
+	}
+	if digest := fileDigest(t, dbPath); digest != before {
+		t.Fatal("the busy cleanup modified the database file")
+	}
+	_ = holder.Wait()
+	if processAlive(holder.Process.Pid) {
+		t.Fatal("the database holder is still running")
+	}
+}
+
+func startDatabaseHolder(t *testing.T, dbPath string) *exec.Cmd {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "Cherry Studio")
+	if err := os.WriteFile(target, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(target, "-test.run=TestHelperProcess")
+	command.Env = append(os.Environ(), "DOCTOR_HOLD_DB="+dbPath)
+	command.Stdout = io.Discard
+	command.Stderr = io.Discard
+	if err := command.Start(); err != nil {
+		t.Skipf("cannot start the holder helper: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = command.Process.Kill()
+		_, _ = command.Process.Wait()
+	})
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		view := occupancy.Inspect(occupancy.Options{DBPath: dbPath})
+		for _, entry := range view.Holders {
+			if entry.PID == command.Process.Pid && entry.Write {
+				return command
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	view := occupancy.Inspect(occupancy.Options{DBPath: dbPath})
+	t.Fatalf("the holder was not detected: %+v", view)
+	return nil
+}
+
+func fileDigest(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func processAlive(pid int) bool {
+	return proc.Alive(pid)
 }

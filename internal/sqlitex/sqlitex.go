@@ -95,6 +95,30 @@ func OpenReadWrite(path string) (*DB, error) {
 	return &DB{SQL: db, path: path}, nil
 }
 
+// ProbeWrite reports whether another connection currently holds a write lock.
+// The transaction is rolled back immediately; no statement is committed.
+func ProbeWrite(path string) (bool, error) {
+	db, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?_pragma=busy_timeout(0)")
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("BEGIN IMMEDIATE"); err != nil {
+		if isBusy(err) {
+			return true, nil
+		}
+		return false, err
+	}
+	_, _ = db.Exec("ROLLBACK")
+	return false, nil
+}
+
+func isBusy(err error) bool {
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "database is locked") || strings.Contains(text, "database is busy")
+}
+
 func CopyFile(src, dst string) error {
 	return copyFile(src, dst)
 }

@@ -12,6 +12,7 @@ The Cherry Studio app ships prebuilt binaries from this repository's [Releases](
 main.go               serve (default) | run
 internal/
   preflight/          user data discovery, diagnosis, fingerprints
+  occupancy/          database-holder detection and process cleanup
   backup/ archive/    snapshot, verify, restore
   ledger/             state machine, atomic persistence
   providers/          DB discovery, registry, ranking, validation
@@ -26,7 +27,7 @@ docs/                 bilingual repair guide
 
 1. Locates the user data directory (flag, portable install, `~/.cherrystudio/boot-config.json`, platform default) and the SQLite database.
 2. Runs a read-only preflight: `quick_check`, migration table, restore journal, fatal log entries, writability, free space.
-3. Checks whether Cherry Studio already starts. A running app is accepted as-is; a closed app is launched once and must stay alive through a short probe window without new fatal log entries. A working installation ends `healthy` before any model call, backup, or repair; the UI can still continue on request.
+3. Checks whether Cherry Studio already starts. A running app is accepted as-is; a closed app is launched once and must stay alive through a short probe window without new fatal log entries. A working installation ends `healthy` before any model call, backup, or repair; the UI can still continue on request. If a leftover process still holds the database, Doctor offers a model-free cleanup that asks it to exit, verifies the lock is released, and never touches the database file.
 4. Reads enabled providers, API keys, models, and endpoint overrides from the database; resolves missing base URLs from the embedded provider registry and ranks candidates.
 5. Validates the selected model by forcing a `report_ready` tool call, trying a bounded candidate chain. A model that cannot call tools is unusable for repair.
 6. Creates a verified archive before anything changes (`full`, `db`, or `minimal`), records its SHA-256 in a ledger, and waits for the typed risk confirmation.

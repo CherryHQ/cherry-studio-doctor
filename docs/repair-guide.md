@@ -22,6 +22,10 @@ cherry-studio-doctor --user-data "<user data dir>" --executable "<Cherry Studio 
 6. The agent edits a sandbox copy. Nothing in your live data changes until it commits the tested result, and the database is replaced only after an integrity check passes.
 7. Doctor starts Cherry Studio and checks that it stays open. If it still fails, Doctor restores the backup and starts the app again. You can also roll back manually from the result page.
 
+## When the database is in use
+
+If a leftover Cherry Studio process still has the database open, Cherry Studio cannot start. Doctor lists the processes that hold or may hold the database; after you type the same confirmation, it asks them to exit and forces the ones that ignore the request. This cleanup needs no model and creates no backup, and it never changes the database file. Processes that are not Cherry Studio are never ended: close them yourself, then diagnose again, because the database must be released before any repair can continue.
+
 ## If something goes wrong
 
 - The backup archive and the session directory are shown on the result page and in the report. Keep the report if you need support.

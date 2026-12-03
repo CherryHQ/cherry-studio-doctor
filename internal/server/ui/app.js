@@ -50,6 +50,24 @@
       recoveryJournal: '未完成恢复的状态',
       recoveryBackupHint: '开始前会把恢复记录和旧数据库快照备份到：',
       recoveryProgress: '正在把旧数据库放回原位',
+      busyModelTitle: '这次清理不需要模型',
+      busyModelDesc:
+        'Cherry Studio 无法启动时，仍有进程打开着数据库。结束这些进程即可解除占用；Doctor 不会修改数据库，也不需要模型或 API Key。',
+      busyTitle: '数据库被占用',
+      busyDesc:
+        '以下进程仍打开着 Cherry Studio 数据库，导致应用无法启动。确认后，Doctor 会先请它们正常退出，必要时再强制结束。',
+      busyHolders: '占用数据库的进程',
+      busyResidual: '将同时结束的残留进程',
+      busyBlockedDesc:
+        '有进程占用数据库，其中一些不属于 Cherry Studio。Doctor 无法结束它们，需要你先手动关闭。',
+      busyForeign: '这些进程不属于 Cherry Studio，Doctor 不会结束它们。请先手动关闭，然后重新诊断。',
+      busyPartial: '当前系统无法准确判断哪个进程打开了数据库，Doctor 会结束下列 Cherry Studio 进程后再检查占用。',
+      busyProgress: '正在结束占用数据库的进程',
+      resultBusyDetail:
+        '占用数据库的进程已结束，Cherry Studio 已重新启动并通过验证。数据库文件没有被修改。',
+      finishBusy: '完成并关闭页面',
+      riskDescBusy: '清理会结束正在运行的 Cherry Studio 进程。请确认你理解风险，然后开始清理。',
+      riskScopeBusy: '结束进程会关闭 Cherry Studio，未保存的内容可能丢失。Doctor 不会修改数据库文件。',
       backupTitle: '备份范围',
       backupDesc: '选择修复前要保留的数据范围。确认后开始修复时，第一步就是创建备份。',
       backupDest: '备份位置',
@@ -159,6 +177,7 @@
         'database-unopenable': '数据库无法打开',
         'restore-journal': '未完成的恢复日志',
         'restore-stranded': '中断的备份恢复',
+        'database-busy': '数据库被其他进程占用',
         'logs-fatal': '日志中的致命错误',
         'data-unwritable': '数据目录不可写',
         'disk-space': '磁盘空间不足',
@@ -234,6 +253,25 @@
       recoveryJournal: 'Unfinished restore state',
       recoveryBackupHint: 'Before touching anything, the restore record and a database snapshot are backed up here:',
       recoveryProgress: 'Putting the previous database back in place',
+      busyModelTitle: 'No model is needed for this cleanup',
+      busyModelDesc:
+        'A process still has the Cherry Studio database open, which blocks startup. Ending it releases the database; Doctor does not modify the database and needs no model or API key.',
+      busyTitle: 'The database is in use',
+      busyDesc:
+        'These processes still have the Cherry Studio database open, so the app cannot start. After you confirm, Doctor asks them to exit and forces the ones that ignore the request.',
+      busyHolders: 'Processes holding the database',
+      busyResidual: 'Leftover processes that will also be ended',
+      busyBlockedDesc:
+        'Processes hold the database, and some of them are not Cherry Studio. Doctor will not end those, so close them first.',
+      busyForeign: 'These processes are not Cherry Studio, so Doctor will not end them. Close them, then diagnose again.',
+      busyPartial: 'This system cannot reliably attribute the open files to processes, so Doctor ends the Cherry Studio processes below and then checks the lock again.',
+      busyProgress: 'Ending the processes that hold the database',
+      resultBusyDetail:
+        'The processes holding the database have stopped, and Cherry Studio restarted and passed verification. No database file was modified.',
+      finishBusy: 'Done and close',
+      riskDescBusy: 'The cleanup ends running Cherry Studio processes. Confirm that you understand the risk, then start.',
+      riskScopeBusy:
+        'Ending the processes closes Cherry Studio, and unsaved content may be lost. Doctor does not modify the database files.',
       backupTitle: 'Backup scope',
       backupDesc: 'Choose how much data to preserve. Starting the repair creates the backup first.',
       backupDest: 'Backup location',
@@ -349,6 +387,7 @@
         'database-unopenable': 'Database cannot be opened',
         'restore-journal': 'Unfinished restore journal',
         'restore-stranded': 'Interrupted restore',
+        'database-busy': 'Database held by another process',
         'logs-fatal': 'Fatal error in logs',
         'data-unwritable': 'Data directory is not writable',
         'disk-space': 'Low disk space',
@@ -533,7 +572,11 @@
   }
 
   function canStartRepair() {
-    return Boolean(state && state.recovery) || Boolean(selectedLabel(state))
+    return (
+      Boolean(state && state.recovery) ||
+      Boolean(state && state.busy && !state.busy.blocked) ||
+      Boolean(selectedLabel(state))
+    )
   }
 
   function render() {
@@ -567,17 +610,22 @@
         blocks.push(
           state.recovery
             ? recoveryModelCard()
-            : state.candidates?.length
-              ? modelCard()
-              : ['ready', 'failed', 'rolled-back'].includes(phase)
-                ? noModelCard()
-                : activityCard()
+            : state.busy
+              ? busyModelCard()
+              : state.candidates?.length
+                ? modelCard()
+                : ['ready', 'failed', 'rolled-back'].includes(phase)
+                  ? noModelCard()
+                  : activityCard()
         )
         break
       case 'confirm':
         if (state.recovery && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
           blocks.push(recoveryCard())
           blocks.push(riskCard())
+        } else if (state.busy && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
+          blocks.push(busyCard())
+          if (!state.busy.blocked) blocks.push(riskCard())
         } else if (!selectedLabel(state) && ['ready', 'failed', 'rolled-back'].includes(phase) && !state.backup) {
           blocks.push(noModelCard())
         } else if (!state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
@@ -592,7 +640,7 @@
         break
       case 'verify':
         blocks.push(
-          ['succeeded', 'failed', 'rolled-back'].includes(phase) && (state.backup || state.failureKind)
+          ['succeeded', 'failed', 'rolled-back'].includes(phase) && (state.backup || state.failureKind || state.busy || state.recovery)
             ? resultCard()
             : activityCard()
         )
@@ -849,6 +897,58 @@
     </section>`
   }
 
+  function busyModelCard() {
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('busyModelTitle'))}</h2><p class="card-desc">${esc(t('busyModelDesc'))}</p></div>
+      </div>
+    </section>`
+  }
+
+  function busyProcessRows(entries) {
+    return entries
+      .map((entry) => {
+        const name = entry.name || 'Cherry Studio'
+        const path = entry.path ? `<span class="mono">${esc(entry.path)}</span>` : ''
+        return `<dt>${esc(name)} · PID ${esc(String(entry.pid))}</dt><dd>${path}</dd>`
+      })
+      .join('')
+  }
+
+  function busyCard() {
+    const busy = state.busy || {}
+    const holders = busy.holders || []
+    const residual = busy.residual || []
+    const partial = Boolean(busy.partial)
+    const foreign = holders.filter((entry) => !entry.cherry)
+    const blocked = Boolean(busy.blocked)
+    const holdersTitle = blocked ? t('busyBlockedDesc') : partial ? t('busyPartial') : t('busyDesc')
+    // Foreign holders are repeated in the warning block below; keep them out
+    // of the main list so the same process is not shown twice.
+    const holderRows = busyProcessRows(blocked ? holders.filter((entry) => entry.cherry) : holders)
+    const residualBlock =
+      residual.length && !blocked
+        ? `<p class="hint">${esc(t('busyResidual'))}</p><dl class="kv">${busyProcessRows(residual)}</dl>`
+        : ''
+    const foreignBlock = blocked
+      ? `<div class="risk-warning">${ICONS.alert}<span>${esc(t('busyForeign'))}</span></div>
+         <dl class="kv">${busyProcessRows(foreign)}</dl>
+         <div class="inline-actions">
+           <button class="button ghost small" id="retryDiagnosis" ${busyAction === 'prepare' ? 'disabled' : ''}>
+             ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}${esc(t('retryDiagnosis'))}
+           </button>
+         </div>`
+      : ''
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('busyTitle'))}</h2><p class="card-desc">${esc(holdersTitle)}</p></div>
+      </div>
+      ${holderRows ? `<p class="hint">${esc(t('busyHolders'))}</p><dl class="kv">${holderRows}</dl>` : ''}
+      ${residualBlock}
+      ${foreignBlock}
+    </section>`
+  }
+
   function backupCard() {
     const mode = state.backupMode || 'db'
     const modes = [
@@ -880,12 +980,15 @@
   }
 
   function riskCard() {
+    const busy = Boolean(state.busy)
+    const desc = busy ? t('riskDescBusy') : t('riskDesc')
+    const scope = busy ? t('riskScopeBusy') : t('riskScope')
     return `<section class="card">
       <div class="card-head">
-        <div><h2 class="card-title">${esc(t('riskTitle'))}</h2><p class="card-desc">${esc(t('riskDesc'))}</p></div>
+        <div><h2 class="card-title">${esc(t('riskTitle'))}</h2><p class="card-desc">${esc(desc)}</p></div>
       </div>
       <div class="risk">
-        <div class="risk-warning">${ICONS.alert}<span>${esc(t('riskScope'))}</span></div>
+        <div class="risk-warning">${ICONS.alert}<span>${esc(scope)}</span></div>
         <div class="field">
           <label for="riskInput">${esc(t('riskLabel').replace('{phrase}', phrase()))}</label>
           <input id="riskInput" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(phrase())}" />
@@ -959,6 +1062,7 @@
 
   function progressText(phase) {
     if (state.recovery && phase === 'repairing') return t('recoveryProgress')
+    if (state.busy && phase === 'repairing') return t('busyProgress')
     const key = {
       waiting: 'progressWaiting',
       diagnosing: 'progressDiagnosing',
@@ -1051,7 +1155,9 @@
     const detail = ok
       ? state.recovery
         ? t('resultRecoveryDetail')
-        : t('resultOkDetail')
+        : state.busy
+          ? t('resultBusyDetail')
+          : t('resultOkDetail')
       : rollbackFailed
         ? t('resultRollbackFailedDetail')
         : rolled
@@ -1075,7 +1181,7 @@
       : ''
     const actions = []
     if (ok) actions.push(`<button class="button small" id="launchButton">${esc(t('launchApp'))}</button>`)
-    if (ok) actions.push(`<button class="button secondary small" id="finishButton">${esc(t('finish'))}</button>`)
+    if (ok) actions.push(`<button class="button secondary small" id="finishButton">${esc(t(state.busy && !state.backup ? 'finishBusy' : 'finish'))}</button>`)
     if (state.reportPath)
       actions.push(`<button class="button ${ok ? 'ghost' : 'secondary'} small" id="reportButton">${esc(t('report'))}</button>`)
     if (state.backup)
@@ -1095,7 +1201,7 @@
           ${reason}
           ${
             state.summary
-              ? `<details class="result-more"><summary>${esc(state.recovery ? t('conclusion') : t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
+              ? `<details class="result-more"><summary>${esc(state.recovery || state.busy ? t('conclusion') : t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
               : ''
           }
         </div>
