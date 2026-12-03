@@ -91,6 +91,9 @@ const (
 	// BackupRestore snapshots the parked database and restore journal before a
 	// deterministic stranded-restore recovery; it is not a user-selectable mode.
 	BackupRestore BackupMode = "restore"
+	// BackupJournal copies the database files byte-for-byte before a
+	// deterministic journal/WAL recovery; it is not a user-selectable mode.
+	BackupJournal BackupMode = "journal"
 )
 
 func ParseBackupMode(value string) (BackupMode, bool) {

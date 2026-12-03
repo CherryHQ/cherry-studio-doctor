@@ -73,6 +73,23 @@
       permBlocked: '请先自行调整这些文件的所有者或权限，然后重新诊断。',
       permImmutable: '已锁定',
       permReadOnly: '只读',
+      journalModelTitle: '这次修复不需要模型',
+      journalModelDesc:
+        '数据库存在未完成的日志或 WAL，导致 Cherry Studio 无法打开。Doctor 会让 SQLite 自行回滚或重放，并在开始前按字节备份数据库文件，不需要模型或 API Key。',
+      journalTitle: '数据库日志未完成',
+      journalDesc:
+        '以下残留文件让数据库处于未完成状态。确认后，Doctor 会先按字节备份，再让 SQLite 回滚日志或重放 WAL，并校验完整性。',
+      journalFiles: '残留的数据库文件',
+      journalKindJournal: '回滚日志',
+      journalKindWal: 'WAL',
+      journalKindShm: 'WAL 索引',
+      journalProgress: '正在回收数据库日志',
+      resultJournalDetail:
+        '数据库文件已回收并通过完整性检查，Cherry Studio 重启验证通过。修复前的文件已按字节备份，可随时回滚。',
+      riskDescJournal:
+        '修复会改变数据库文件的状态，并可能丢弃只存在于损坏 WAL 中的已提交事务。开始前会按字节备份，请确认你理解风险。',
+      riskScopeJournal:
+        'Doctor 只让 SQLite 回滚日志、重放或丢弃 WAL，并在校验失败时自动恢复原始文件；不会重建数据库。',
       permProgress: '正在清除数据库文件的只读状态',
       resultPermDetail:
         '数据库文件已恢复可写，Cherry Studio 已重新启动并通过验证。文件内容没有被修改。',
@@ -194,6 +211,7 @@
         'restore-stranded': '中断的备份恢复',
         'database-busy': '数据库被其他进程占用',
         'database-readonly': '数据库文件只读',
+        'database-journal': '数据库日志未完成',
         'logs-fatal': '日志中的致命错误',
         'data-unwritable': '数据目录不可写',
         'disk-space': '磁盘空间不足',
@@ -292,6 +310,23 @@
       permBlocked: 'Adjust the owner or permissions of these files yourself, then diagnose again.',
       permImmutable: 'Locked',
       permReadOnly: 'Read-only',
+      journalModelTitle: 'No model is needed for this repair',
+      journalModelDesc:
+        'An unfinished journal or WAL is preventing Cherry Studio from opening the database. Doctor lets SQLite roll it back or replay it, after copying the database files byte-for-byte. No model or API key is used.',
+      journalTitle: 'The database has an unfinished journal',
+      journalDesc:
+        'These leftover files leave the database in an unfinished state. After you confirm, Doctor copies the files byte-for-byte, lets SQLite roll back the journal or replay the WAL, and checks integrity.',
+      journalFiles: 'Leftover database files',
+      journalKindJournal: 'Rollback journal',
+      journalKindWal: 'WAL',
+      journalKindShm: 'WAL index',
+      journalProgress: 'Recovering the database journal',
+      resultJournalDetail:
+        'The database files were recovered and passed the integrity check, and Cherry Studio restarted and passed verification. The pre-repair files are archived byte-for-byte, so a rollback is available.',
+      riskDescJournal:
+        'The repair changes the database file state and may discard committed transactions that existed only in a damaged WAL. A byte-exact backup is taken first; confirm that you understand the risk.',
+      riskScopeJournal:
+        'Doctor only lets SQLite roll back the journal, replay or discard the WAL, and restores the original files automatically if verification fails. It never rebuilds the database.',
       permProgress: 'Clearing the read-only state on the database files',
       resultPermDetail:
         'The database files are writable again, and Cherry Studio restarted and passed verification. No file contents were changed.',
@@ -422,6 +457,7 @@
         'restore-stranded': 'Interrupted restore',
         'database-busy': 'Database held by another process',
         'database-readonly': 'Database files are read-only',
+        'database-journal': 'Database journal is unfinished',
         'logs-fatal': 'Fatal error in logs',
         'data-unwritable': 'Data directory is not writable',
         'disk-space': 'Low disk space',
@@ -610,6 +646,7 @@
       Boolean(state && state.recovery) ||
       Boolean(state && state.busy && !state.busy.blocked) ||
       Boolean(state && state.permissions && !state.permissions.blocked) ||
+      Boolean(state && state.journal) ||
       Boolean(selectedLabel(state))
     )
   }
@@ -649,7 +686,9 @@
               ? busyModelCard()
               : state.permissions
                 ? permModelCard()
-                : state.candidates?.length
+                : state.journal
+                  ? journalModelCard()
+                  : state.candidates?.length
                   ? modelCard()
                   : ['ready', 'failed', 'rolled-back'].includes(phase)
                     ? noModelCard()
@@ -666,6 +705,9 @@
         } else if (state.permissions && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
           blocks.push(permCard())
           if (!state.permissions.blocked) blocks.push(riskCard())
+        } else if (state.journal && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
+          blocks.push(journalCard())
+          blocks.push(riskCard())
         } else if (!selectedLabel(state) && ['ready', 'failed', 'rolled-back'].includes(phase) && !state.backup) {
           blocks.push(noModelCard())
         } else if (!state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
@@ -681,7 +723,7 @@
       case 'verify':
         blocks.push(
           ['succeeded', 'failed', 'rolled-back'].includes(phase) &&
-          (state.backup || state.failureKind || state.busy || state.permissions || state.recovery)
+          (state.backup || state.failureKind || state.busy || state.permissions || state.journal || state.recovery)
             ? resultCard()
             : activityCard()
         )
@@ -995,6 +1037,37 @@
     </section>`
   }
 
+  function journalModelCard() {
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('journalModelTitle'))}</h2><p class="card-desc">${esc(t('journalModelDesc'))}</p></div>
+      </div>
+    </section>`
+  }
+
+  function journalCard() {
+    const journal = state.journal || {}
+    const files = journal.files || []
+    const rows = files
+      .map((file) => {
+        const kind =
+          file.kind === 'journal'
+            ? t('journalKindJournal')
+            : file.kind === 'wal'
+              ? t('journalKindWal')
+              : t('journalKindShm')
+        const meta = [kind, formatBytes(file.bytes)].filter(Boolean).join(' · ')
+        return `<div class="file-row"><div class="file-path">${esc(file.path)}</div>${meta ? `<div class="file-meta">${esc(meta)}</div>` : ''}</div>`
+      })
+      .join('')
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('journalTitle'))}</h2><p class="card-desc">${esc(t('journalDesc'))}</p></div>
+      </div>
+      ${rows ? `<p class="hint">${esc(t('journalFiles'))}</p><div class="file-list">${rows}</div>` : ''}
+    </section>`
+  }
+
   function permCard() {
     const permissions = state.permissions || {}
     const files = permissions.files || []
@@ -1059,8 +1132,21 @@
   function riskCard() {
     const busy = Boolean(state.busy)
     const permissions = Boolean(state.permissions)
-    const desc = busy ? t('riskDescBusy') : permissions ? t('riskDescPerm') : t('riskDesc')
-    const scope = busy ? t('riskScopeBusy') : permissions ? t('riskScopePerm') : t('riskScope')
+    const journal = Boolean(state.journal)
+    const desc = busy
+      ? t('riskDescBusy')
+      : permissions
+        ? t('riskDescPerm')
+        : journal
+          ? t('riskDescJournal')
+          : t('riskDesc')
+    const scope = busy
+      ? t('riskScopeBusy')
+      : permissions
+        ? t('riskScopePerm')
+        : journal
+          ? t('riskScopeJournal')
+          : t('riskScope')
     return `<section class="card">
       <div class="card-head">
         <div><h2 class="card-title">${esc(t('riskTitle'))}</h2><p class="card-desc">${esc(desc)}</p></div>
@@ -1142,6 +1228,7 @@
     if (state.recovery && phase === 'repairing') return t('recoveryProgress')
     if (state.busy && phase === 'repairing') return t('busyProgress')
     if (state.permissions && phase === 'repairing') return t('permProgress')
+    if (state.journal && phase === 'repairing') return t('journalProgress')
     const key = {
       waiting: 'progressWaiting',
       diagnosing: 'progressDiagnosing',
@@ -1238,7 +1325,9 @@
           ? t('resultBusyDetail')
           : state.permissions
             ? t('resultPermDetail')
-            : t('resultOkDetail')
+            : state.journal
+              ? t('resultJournalDetail')
+              : t('resultOkDetail')
       : rollbackFailed
         ? t('resultRollbackFailedDetail')
         : rolled
@@ -1282,7 +1371,7 @@
           ${reason}
           ${
             state.summary
-              ? `<details class="result-more"><summary>${esc(state.recovery || state.busy || state.permissions ? t('conclusion') : t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
+              ? `<details class="result-more"><summary>${esc(state.recovery || state.busy || state.permissions || state.journal ? t('conclusion') : t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
               : ''
           }
         </div>

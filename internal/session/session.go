@@ -25,6 +25,7 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/redact"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/report"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/restore"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/sqliterepair"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/sqlitex"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/verify"
 )
@@ -148,6 +149,7 @@ type Snapshot struct {
 	Recovery       *RecoveryView       `json:"recovery,omitempty"`
 	Busy           *occupancy.View     `json:"busy,omitempty"`
 	Permissions    *fileperm.View      `json:"permissions,omitempty"`
+	Journal        *sqliterepair.View  `json:"journal,omitempty"`
 	StartedAt      string              `json:"startedAt,omitempty"`
 	Error          string              `json:"error,omitempty"`
 	FailureKind    string              `json:"failureKind,omitempty"`
@@ -193,6 +195,8 @@ type Session struct {
 	recoveryApply *restore.ApplyResult
 	busy          *occupancy.View
 	permissions   *fileperm.View
+	journal       *sqliterepair.View
+	journalTried  bool
 
 	subscribers map[chan []byte]struct{}
 	broadcast   chan struct{}
@@ -349,6 +353,12 @@ func (s *Session) snapshotLocked() Snapshot {
 		copied.Files = append([]fileperm.File(nil), s.permissions.Files...)
 		permissions = &copied
 	}
+	var journal *sqliterepair.View
+	if s.journal != nil {
+		copied := *s.journal
+		copied.Files = append([]sqliterepair.File(nil), s.journal.Files...)
+		journal = &copied
+	}
 	return Snapshot{
 		Phase:          s.phase,
 		Locale:         s.cfg.Locale,
@@ -381,6 +391,7 @@ func (s *Session) snapshotLocked() Snapshot {
 		Recovery:       recovery,
 		Busy:           busy,
 		Permissions:    permissions,
+		Journal:        journal,
 		StartedAt:      s.startedAt,
 		Error:          s.lastError,
 		FailureKind:    s.failureKind,
@@ -600,6 +611,35 @@ func (s *Session) enterPermissions(userData, dbPath string, view fileperm.View) 
 	s.phaseSet(PhaseReady)
 }
 
+func (s *Session) enterJournal(userData, dbPath string, view sqliterepair.View) {
+	names := make([]string, 0, len(view.Files))
+	for _, file := range view.Files {
+		names = append(names, file.Path)
+	}
+	summary := s.text(
+		"The database has an unfinished journal or WAL, so Cherry Studio may refuse to open it.",
+		"数据库存在未完成的日志或 WAL，Cherry Studio 可能因此无法打开。",
+	)
+	s.mu.Lock()
+	s.journal = &view
+	s.findings = append(s.findings, model.Finding{Category: "database-journal", Severity: model.SeverityError, Summary: summary, Evidence: strings.Join(names, ", ")})
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "finding", Name: "database-journal", Summary: summary, OK: false})
+
+	fingerprint, _ := preflight.Fingerprint(dbPath)
+	s.mu.Lock()
+	s.ledger = ledger.Create(s.cfg.SessionDir, userData, dbPath, s.cfg.BackupMode, fingerprint)
+	_ = ledger.Save(s.ledger)
+	s.mu.Unlock()
+
+	s.addActivity(Activity{
+		Kind:    "step",
+		Summary: s.text("Replaying or discarding the journal needs no model; the database files are snapshotted byte-for-byte first.", "回收数据库日志不需要模型；开始前会先按字节快照数据库文件。"),
+		OK:      true,
+	})
+	s.phaseSet(PhaseReady)
+}
+
 func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	phase := s.phase
@@ -612,6 +652,7 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	s.busy = nil
 	s.permissions = nil
+	s.journal = nil
 	s.recovery = nil
 	s.mu.Unlock()
 
@@ -756,6 +797,15 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 			s.phaseSet(PhaseHealthy)
 			return nil
 		}
+	}
+
+	journalView := sqliterepair.Inspect(dbPath)
+	s.mu.Lock()
+	journalTried := s.journalTried
+	s.mu.Unlock()
+	if !journalTried && len(journalView.Files) > 0 {
+		s.enterJournal(userData, dbPath, journalView)
+		return nil
 	}
 
 	fingerprint, _ := preflight.Fingerprint(dbPath)
@@ -1106,6 +1156,7 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	recovery := s.recovery
 	busy := s.busy
 	permissions := s.permissions
+	journal := s.journal
 	s.mu.Unlock()
 	if busy != nil {
 		if busy.Blocked {
@@ -1118,6 +1169,9 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 			return errors.New(s.text("The read-only files belong to another user. Change their ownership or permissions yourself, then diagnose again.", "只读文件属于其他用户。请自行调整文件所有者或权限，然后重新诊断。"))
 		}
 		return s.startPermissions(runCtx)
+	}
+	if journal != nil {
+		return s.startJournal(runCtx)
 	}
 	if recovery != nil {
 		return s.startRecovery(runCtx)
@@ -1577,6 +1631,182 @@ func (s *Session) startBusy(ctx context.Context) error {
 
 func (s *Session) failBusy(detail string) error {
 	s.setFailure("busy", detail)
+	s.markFailed(detail)
+	s.phaseSet(PhaseFailed)
+	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
+	s.writeReport("failed")
+	return errors.New(detail)
+}
+
+// startJournal lets SQLite replay, roll back, or reset residual journal/WAL
+// files. The database files are archived byte-for-byte first, and any failure
+// or verification problem restores that snapshot.
+func (s *Session) startJournal(ctx context.Context) error {
+	s.mu.Lock()
+	dbPath := s.dbPath
+	s.startedAt = model.Now()
+	s.journalTried = true
+	s.mu.Unlock()
+
+	cancelText := s.text("The journal repair was cancelled.", "日志修复已取消。")
+	if ctx.Err() != nil {
+		return s.failJournal("cancelled", cancelText)
+	}
+
+	view := sqliterepair.Inspect(dbPath)
+	s.mu.Lock()
+	s.journal = &view
+	s.mu.Unlock()
+	if len(view.Files) == 0 {
+		s.mu.Lock()
+		s.outcome = "succeeded"
+		s.summary = s.text("The journal or WAL residue is already gone, so no change was needed.", "数据库日志或 WAL 残留已经不存在，无需修改。")
+		s.finishedAt = model.Now()
+		s.mu.Unlock()
+		s.phaseSet(PhaseSucceeded)
+		s.addActivity(Activity{Kind: "step", Summary: s.text("The journal or WAL residue is already gone.", "数据库日志或 WAL 残留已经不存在。"), OK: true})
+		s.writeReport("succeeded")
+		return nil
+	}
+
+	s.phaseSet(PhaseBackup)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Snapshotting the database files byte-for-byte", "正在按字节快照数据库文件"), OK: true})
+	snapshot, err := sqliterepair.TakeSnapshot(dbPath, filepath.Join(s.cfg.SessionDir, "journal-snapshot"))
+	if err != nil {
+		return s.failJournal("not-applied", s.text("Doctor could not snapshot the database files: ", "Doctor 无法快照数据库文件：")+err.Error())
+	}
+	result, err := backup.CreateJournal(backup.JournalOptions{
+		DBPath:      dbPath,
+		SnapshotDir: snapshot.Dir,
+		BackupDir:   filepath.Join(s.cfg.SessionDir, "backup"),
+	})
+	if err != nil {
+		return s.failJournal("not-applied", s.text("Backup failed: ", "备份失败：")+err.Error())
+	}
+	s.mu.Lock()
+	s.backup = result
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Backup, func(l *ledger.Ledger) {
+			l.BackupPath = result.Path
+			l.BackupSHA = result.SHA256
+			l.BackupMode = result.Mode
+		})
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "backup", Name: result.Path, Summary: result.SHA256, OK: true})
+
+	if ctx.Err() != nil {
+		return s.failJournal("cancelled", cancelText)
+	}
+
+	s.phaseSet(PhaseRepair)
+	s.mu.Lock()
+	if s.ledger != nil && (s.ledger.State == ledger.Preflight || s.ledger.State == ledger.Backup) {
+		_ = s.ledger.Transition(ledger.Running, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Letting SQLite resolve the journal or WAL", "正在让 SQLite 回收日志或 WAL"), OK: true})
+	report, undo, err := sqliterepair.Repair(dbPath, snapshot)
+	if err != nil {
+		return s.failJournal("not-applied", s.text("Doctor could not recover the database files: ", "Doctor 无法回收数据库文件：")+err.Error())
+	}
+	s.mu.Lock()
+	s.appliedAt = model.Now()
+	if s.ledger != nil {
+		s.ledger.Update(func(l *ledger.Ledger) { l.AppliedAt = s.appliedAt })
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+
+	if report.JournalCleared {
+		s.addActivity(Activity{Kind: "step", Summary: s.text("Rolled back the leftover journal and removed it", "已回滚并移除残留日志"), OK: true})
+	}
+	if report.WALDiscarded {
+		s.addActivity(Activity{Kind: "step", Summary: s.text("The WAL could not be replayed, so it was discarded", "WAL 无法重放，已将其丢弃"), OK: true})
+	} else if report.WAL {
+		s.addActivity(Activity{Kind: "step", Summary: s.text("Replayed the WAL and checkpointed it into the database", "已重放 WAL 并写回数据库"), OK: true})
+	}
+	s.addActivity(Activity{Kind: "step", Summary: s.text("quick_check passed", "quick_check 已通过"), OK: true})
+	s.mu.Lock()
+	s.summary = s.journalSummary(report)
+	s.mu.Unlock()
+
+	s.phaseSet(PhaseVerify)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
+	verifyResult := s.verify(ctx)
+	if ctx.Err() != nil {
+		return s.revertJournal(undo, "cancelled", s.text("The repair was cancelled before verification finished.", "修复在验证完成前被取消。"))
+	}
+	if !verifyResult.OK {
+		return s.revertJournal(undo, "not-applied", verifyResult.Detail)
+	}
+
+	s.mu.Lock()
+	s.outcome = "succeeded"
+	s.finishedAt = model.Now()
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Succeeded, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.phaseSet(PhaseSucceeded)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("The database files were recovered and Cherry Studio started.", "数据库文件已回收，Cherry Studio 已启动。"), OK: true})
+	s.writeReport("succeeded")
+	return nil
+}
+
+func (s *Session) journalSummary(report sqliterepair.Report) string {
+	if report.WALDiscarded {
+		return s.text(
+			"Discarded a WAL that SQLite could not replay and kept the database at its last checkpoint. Transactions that existed only in that WAL may be lost.",
+			"已丢弃 SQLite 无法重放的 WAL，数据库保留在最后一次检查点。仅存在于该 WAL 中的事务可能丢失。",
+		)
+	}
+	if report.WAL {
+		return s.text(
+			"Replayed the unfinished WAL into the database and checkpointed it. No rows were dropped.",
+			"已把未完成的 WAL 重放到数据库并写入检查点，没有丢弃数据行。",
+		)
+	}
+	return s.text(
+		"Rolled back the unfinished journal. Uncommitted transactions were discarded, and committed data was kept.",
+		"已回滚未完成的日志。未提交的事务被丢弃，已提交的数据保留。",
+	)
+}
+
+func (s *Session) failJournal(kind, detail string) error {
+	s.setFailure(kind, detail)
+	s.markFailed(detail)
+	s.phaseSet(PhaseFailed)
+	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
+	s.writeReport("failed")
+	return errors.New(detail)
+}
+
+func (s *Session) revertJournal(undo func() error, kind, detail string) error {
+	if undo != nil {
+		if err := undo(); err != nil {
+			kind = "rollback-failed"
+			detail = s.text("Restoring the original database files failed: ", "恢复原始数据库文件失败：") + err.Error()
+		} else {
+			s.mu.Lock()
+			s.appliedAt = ""
+			if s.ledger != nil {
+				s.ledger.Update(func(l *ledger.Ledger) { l.AppliedAt = "" })
+				_ = ledger.Save(s.ledger)
+			}
+			s.mu.Unlock()
+			if kind == "cancelled" {
+				detail = s.text("Cancelled; the original database files were restored.", "已取消，并已恢复原始数据库文件。")
+			} else {
+				detail += s.text(" The original database files were restored.", " 原始数据库文件已恢复。")
+			}
+		}
+	}
+	s.setFailure(kind, detail)
 	s.markFailed(detail)
 	s.phaseSet(PhaseFailed)
 	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})

@@ -30,6 +30,10 @@ If a leftover Cherry Studio process still has the database open, Cherry Studio c
 
 If the database file itself is read-only, Cherry Studio cannot write to it. This happens after copying or restoring files that kept their read-only permissions, or when macOS has the file locked. Doctor lists the files it cannot write. After you type the same confirmation, it clears only the read-only state and records the original permissions so a failure or cancellation restores them. The file contents are not changed, and no model is needed. Files that belong to another user cannot be changed by Doctor: adjust their owner or permissions yourself, then diagnose again.
 
+## When the database journal is unfinished
+
+A crash or a forced exit can leave a rollback journal or a WAL file behind. SQLite can usually resolve it on the next open, but the half-written state makes the database look corrupt and Cherry Studio cannot start. Doctor lists the leftover files. After you type the same confirmation, it copies the database and the sidecar files byte-for-byte before opening anything, then lets SQLite roll back the journal or replay and checkpoint the WAL. `quick_check` must pass, and Doctor starts Cherry Studio to confirm. If any step fails, or you cancel, the original bytes are restored. No model is used. Replaying a WAL keeps its rows; discarding one that SQLite cannot replay may lose only the transactions that existed in that WAL, and the warning is shown before you confirm.
+
 ## If something goes wrong
 
 - The backup archive and the session directory are shown on the result page and in the report. Keep the report if you need support.

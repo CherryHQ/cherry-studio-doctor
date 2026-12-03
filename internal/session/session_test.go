@@ -22,6 +22,7 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/occupancy"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/proc"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/sqliterepair"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/testdb"
 )
 
@@ -886,4 +887,191 @@ func fileDigest(t *testing.T, path string) string {
 
 func processAlive(pid int) bool {
 	return proc.Alive(pid)
+}
+
+func TestJournalRepairReplaysWALWithoutDataLoss(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	dbPath := e.databasePath()
+	installWALResidue(t, dbPath)
+
+	session, err := New(Config{
+		Platform:      paths.Linux,
+		Home:          t.TempDir(),
+		Env:           map[string]string{},
+		UserData:      e.userData,
+		SessionDir:    filepath.Join(t.TempDir(), "doctor-session"),
+		SkipRelaunch:  true,
+		SkipBootCheck: true,
+		Headless:      true,
+		Locale:        "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := session.Snapshot()
+	if snapshot.Phase != PhaseReady {
+		t.Fatalf("phase = %s, error = %s", snapshot.Phase, snapshot.Error)
+	}
+	if snapshot.Journal == nil || len(snapshot.Journal.Files) == 0 {
+		t.Fatalf("journal view = %+v, findings = %+v", snapshot.Journal, snapshot.Findings)
+	}
+
+	before := map[string]string{}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		before[suffix] = fileDigest(t, dbPath+suffix)
+	}
+
+	if err := session.Start(t.Context(), StartRequest{Mode: model.BackupDB, Risk: "repair"}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot = session.Snapshot()
+	if snapshot.Phase != PhaseSucceeded {
+		t.Fatalf("phase = %s, failure = %s (%s)", snapshot.Phase, snapshot.FailureKind, snapshot.FailureDetail)
+	}
+	if snapshot.Backup == nil || snapshot.Backup.Mode != model.BackupJournal {
+		t.Fatalf("backup = %+v", snapshot.Backup)
+	}
+	if !snapshot.CanRollback {
+		t.Fatal("a byte-exact backup should be rollbackable")
+	}
+	if info, err := os.Stat(dbPath + "-wal"); err == nil && info.Size() > 0 {
+		t.Fatalf("WAL was not resolved: %d bytes", info.Size())
+	}
+	db, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM journal_probe").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if count != 1 {
+		t.Fatalf("row count after replay = %d", count)
+	}
+
+	if err := session.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if got := fileDigest(t, dbPath+suffix); got != before[suffix] {
+			t.Fatalf("%s was not restored byte-for-byte", suffix)
+		}
+	}
+}
+
+func installWALResidue(t *testing.T, dbPath string) {
+	t.Helper()
+	source, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.SetMaxOpenConns(1)
+	for _, statement := range []string{
+		"PRAGMA journal_mode=WAL",
+		"PRAGMA wal_autocheckpoint=0",
+		"CREATE TABLE journal_probe(x TEXT)",
+		"INSERT INTO journal_probe VALUES ('kept')",
+	} {
+		if _, err := source.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	residue := t.TempDir()
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		data, err := os.ReadFile(dbPath + suffix)
+		if err != nil {
+			t.Fatalf("%s: %v", suffix, err)
+		}
+		if err := os.WriteFile(filepath.Join(residue, "cherrystudio.sqlite"+suffix), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := source.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		data, err := os.ReadFile(filepath.Join(residue, "cherrystudio.sqlite"+suffix))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dbPath+suffix, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestJournalOfferIsSkippedAfterAFailedAttempt(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	installWALResidue(t, e.databasePath())
+	session, err := New(Config{
+		Platform:      paths.Linux,
+		Home:          t.TempDir(),
+		Env:           map[string]string{},
+		UserData:      e.userData,
+		SessionDir:    filepath.Join(t.TempDir(), "doctor-session"),
+		SkipRelaunch:  true,
+		SkipBootCheck: true,
+		Headless:      true,
+		Locale:        "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.journalTried = true
+	if err := session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := session.Snapshot()
+	if snapshot.Journal != nil {
+		t.Fatalf("the journal repair was offered again: %+v", snapshot.Journal)
+	}
+	if snapshot.Phase != PhaseReady {
+		t.Fatalf("phase = %s, error = %s", snapshot.Phase, snapshot.Error)
+	}
+}
+
+func TestJournalRevertRestoresOriginalFiles(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	dbPath := e.databasePath()
+	installWALResidue(t, dbPath)
+	snapshot, err := sqliterepair.TakeSnapshot(dbPath, filepath.Join(t.TempDir(), "snapshot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]string{}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		before[suffix] = fileDigest(t, dbPath+suffix)
+	}
+	if err := os.WriteFile(dbPath, []byte("partially changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	session, err := New(Config{
+		Platform:     paths.Linux,
+		Home:         t.TempDir(),
+		Env:          map[string]string{},
+		UserData:     e.userData,
+		SessionDir:   filepath.Join(t.TempDir(), "doctor-session"),
+		SkipRelaunch: true,
+		Headless:     true,
+		Locale:       "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.dbPath = dbPath
+	if err := session.revertJournal(func() error { return sqliterepair.Restore(dbPath, snapshot) }, "not-applied", "verification failed"); err == nil {
+		t.Fatal("a failed verification must return an error")
+	}
+	if snapshot := session.Snapshot(); snapshot.Phase != PhaseFailed || snapshot.FailureKind != "not-applied" || snapshot.AppliedAt != "" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if got := fileDigest(t, dbPath+suffix); got != before[suffix] {
+			t.Fatalf("%s was not restored byte-for-byte", suffix)
+		}
+	}
 }

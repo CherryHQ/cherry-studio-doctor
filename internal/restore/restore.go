@@ -62,6 +62,14 @@ func Restore(options Options) (*Result, error) {
 	if err := sqlitex.CopyFile(backupDB, options.DBPath); err != nil {
 		return nil, err
 	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		entry := filepath.Join(staging, "db", "cherrystudio.sqlite"+suffix)
+		if _, err := os.Stat(entry); err == nil {
+			if err := sqlitex.CopyFile(entry, options.DBPath+suffix); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if _, err := os.Stat(bootConfig); err == nil {
 		if _, err := os.Stat(options.BootConfigPath); err == nil {
 			if err := sqlitex.CopyFile(options.BootConfigPath, options.BootConfigPath+".doctor-pre-restore"); err != nil {
@@ -83,7 +91,7 @@ func quarantineLive(dbPath, workDir, stamp string) error {
 	if err := os.MkdirAll(quarantine, 0o700); err != nil {
 		return err
 	}
-	for _, suffix := range []string{"", "-wal", "-shm"} {
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		path := dbPath + suffix
 		if _, err := os.Stat(path); err != nil {
 			continue
