@@ -186,6 +186,94 @@ func TestRepairRollsBackHotJournal(t *testing.T) {
 	}
 }
 
+// forgeWAL writes a WAL with one committed frame whose page content is
+// deliberately invalid, so replay makes quick_check fail while the checkpointed
+// database file stays intact.
+func forgeWAL(t *testing.T, dbPath string, pageSize int, page []byte) {
+	t.Helper()
+	const magic = 0x377f0682 // checksums read in native word order
+	salt1, salt2 := uint32(0x11223344), uint32(0x55667788)
+	header := make([]byte, 32)
+	putU32(header[0:], magic)
+	putU32(header[4:], 3007000)
+	putU32(header[8:], uint32(pageSize))
+	putU32(header[12:], 1)
+	putU32(header[16:], salt1)
+	putU32(header[20:], salt2)
+	ck1, ck2 := walChecksum(header[0:24], 0, 0)
+	putU32(header[24:], ck1)
+	putU32(header[28:], ck2)
+
+	frame := make([]byte, 24+pageSize)
+	putU32(frame[0:], 1)
+	putU32(frame[4:], 2)
+	putU32(frame[8:], salt1)
+	putU32(frame[12:], salt2)
+	ck1, ck2 = walChecksum(frame[0:8], ck1, ck2)
+	ck1, ck2 = walChecksum(page, ck1, ck2)
+	putU32(frame[16:], ck1)
+	putU32(frame[20:], ck2)
+	copy(frame[24:], page)
+
+	if err := os.WriteFile(dbPath+"-wal", append(header, frame...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func putU32(dst []byte, value uint32) {
+	dst[0] = byte(value >> 24)
+	dst[1] = byte(value >> 16)
+	dst[2] = byte(value >> 8)
+	dst[3] = byte(value)
+}
+
+func walChecksum(data []byte, s1, s2 uint32) (uint32, uint32) {
+	for index := 0; index < len(data); index += 8 {
+		x0 := uint32(data[index]) | uint32(data[index+1])<<8 | uint32(data[index+2])<<16 | uint32(data[index+3])<<24
+		x1 := uint32(data[index+4]) | uint32(data[index+5])<<8 | uint32(data[index+6])<<16 | uint32(data[index+7])<<24
+		s1 += x0 + s2
+		s2 += x1 + s1
+	}
+	return s1, s2
+}
+
+func TestRepairDiscardsUnreplayableWAL(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "cherrystudio.sqlite")
+	db := openTestDB(t, dbPath)
+	mustExec(t, db, "PRAGMA journal_mode=WAL")
+	mustExec(t, db, "CREATE TABLE t(x TEXT)")
+	mustExec(t, db, "INSERT INTO t VALUES ('kept')")
+	mustExec(t, db, "PRAGMA wal_checkpoint(TRUNCATE)")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	forgeWAL(t, dbPath, 4096, make([]byte, 4096))
+
+	snapshot, err := TakeSnapshot(dbPath, filepath.Join(t.TempDir(), "snapshot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, _, err := Repair(dbPath, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.WAL || !report.WALDiscarded || report.QuickCheck != "ok" {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	if _, err := os.Stat(dbPath + "-wal"); !os.IsNotExist(err) {
+		t.Fatalf("the discarded WAL was left behind: %v", err)
+	}
+	handle := openTestDB(t, dbPath)
+	defer handle.Close()
+	var value string
+	if err := handle.QueryRow("SELECT x FROM t").Scan(&value); err != nil {
+		t.Fatal(err)
+	}
+	if value != "kept" {
+		t.Fatalf("checkpointed row after discard = %q", value)
+	}
+}
+
 func TestRepairRestoresCorruptDatabaseAfterFailure(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "cherrystudio.sqlite")
 	db := openTestDB(t, dbPath)

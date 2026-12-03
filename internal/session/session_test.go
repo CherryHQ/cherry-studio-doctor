@@ -1075,3 +1075,110 @@ func TestJournalRevertRestoresOriginalFiles(t *testing.T) {
 		}
 	}
 }
+
+func installHotJournal(t *testing.T, dbPath string) {
+	t.Helper()
+	source, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.SetMaxOpenConns(1)
+	for _, statement := range []string{
+		"PRAGMA journal_mode=DELETE",
+		"PRAGMA cache_size=1",
+		"CREATE TABLE journal_probe(x TEXT)",
+		"INSERT INTO journal_probe VALUES ('committed')",
+	} {
+		if _, err := source.Exec(statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	tx, err := source.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("INSERT INTO journal_probe VALUES (?)", strings.Repeat("x", 200000)); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dbPath + "-journal")
+	if err != nil || info.Size() == 0 {
+		_ = tx.Rollback()
+		t.Fatalf("the hot journal was not created: %v", err)
+	}
+	residue := t.TempDir()
+	for _, suffix := range []string{"", "-journal"} {
+		data, err := os.ReadFile(dbPath + suffix)
+		if err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(residue, "cherrystudio.sqlite"+suffix), data, 0o600); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "-journal"} {
+		data, err := os.ReadFile(filepath.Join(residue, "cherrystudio.sqlite"+suffix))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dbPath+suffix, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestJournalRollsBackHotJournalWithoutCommittedLoss(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	dbPath := e.databasePath()
+	installHotJournal(t, dbPath)
+	session, err := New(Config{
+		Platform:      paths.Linux,
+		Home:          t.TempDir(),
+		Env:           map[string]string{},
+		UserData:      e.userData,
+		SessionDir:    filepath.Join(t.TempDir(), "doctor-session"),
+		SkipRelaunch:  true,
+		SkipBootCheck: true,
+		Headless:      true,
+		Locale:        "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := session.Snapshot()
+	if snapshot.Phase != PhaseReady || snapshot.Journal == nil || len(snapshot.Journal.Files) != 1 || snapshot.Journal.Files[0].Kind != "journal" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if err := session.Start(t.Context(), StartRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot := session.Snapshot(); snapshot.Phase != PhaseSucceeded || snapshot.Backup == nil || snapshot.Backup.Mode != model.BackupJournal {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if _, err := os.Stat(dbPath + "-journal"); !os.IsNotExist(err) {
+		t.Fatalf("journal was left behind: %v", err)
+	}
+	handle, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.Close()
+	var count int
+	var value string
+	if err := handle.QueryRow("SELECT COUNT(*), MAX(x) FROM journal_probe").Scan(&count, &value); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || value != "committed" {
+		t.Fatalf("rows after rollback = %d, %q", count, value)
+	}
+}
