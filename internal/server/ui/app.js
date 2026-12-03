@@ -62,6 +62,22 @@
       busyForeign: '这些进程不属于 Cherry Studio，Doctor 不会结束它们。请先手动关闭，然后重新诊断。',
       busyPartial: '当前系统无法准确判断哪个进程打开了数据库，Doctor 会结束下列 Cherry Studio 进程后再检查占用。',
       busyProgress: '正在结束占用数据库的进程',
+      permModelTitle: '这次修复不需要模型',
+      permModelDesc:
+        '数据库文件被设为只读，导致 Cherry Studio 无法写入。Doctor 只会恢复文件的可写权限，不会修改数据库内容，也不需要模型或 API Key。',
+      permTitle: '数据库文件是只读的',
+      permDesc:
+        '以下文件无法写入，Cherry Studio 因此无法完成启动。确认后，Doctor 只会清除只读状态，不改动文件内容。',
+      permFiles: '无法写入的数据库文件',
+      permBlockedDesc: '部分只读文件属于其他用户，Doctor 无法修改。',
+      permBlocked: '请先自行调整这些文件的所有者或权限，然后重新诊断。',
+      permImmutable: '已锁定',
+      permReadOnly: '只读',
+      permProgress: '正在清除数据库文件的只读状态',
+      resultPermDetail:
+        '数据库文件已恢复可写，Cherry Studio 已重新启动并通过验证。文件内容没有被修改。',
+      riskDescPerm: '修复会调整数据库文件的读写权限。请确认你理解风险，然后开始修复。',
+      riskScopePerm: 'Doctor 只会清除只读状态，并记录原始权限用于回滚，不会修改数据库内容。',
       resultBusyDetail:
         '占用数据库的进程已结束，Cherry Studio 已重新启动并通过验证。数据库文件没有被修改。',
       finishBusy: '完成并关闭页面',
@@ -177,6 +193,7 @@
         'restore-journal': '未完成的恢复日志',
         'restore-stranded': '中断的备份恢复',
         'database-busy': '数据库被其他进程占用',
+        'database-readonly': '数据库文件只读',
         'logs-fatal': '日志中的致命错误',
         'data-unwritable': '数据目录不可写',
         'disk-space': '磁盘空间不足',
@@ -264,6 +281,24 @@
       busyForeign: 'These processes are not Cherry Studio, so Doctor will not end them. Close them, then diagnose again.',
       busyPartial: 'This system cannot reliably attribute the open files to processes, so Doctor ends the Cherry Studio processes below and then checks the lock again.',
       busyProgress: 'Ending the processes that hold the database',
+      permModelTitle: 'No model is needed for this repair',
+      permModelDesc:
+        'The database files are read-only, so Cherry Studio cannot write to them. Doctor only restores write permission without changing the database contents and needs no model or API key.',
+      permTitle: 'The database files are read-only',
+      permDesc:
+        'These files cannot be written, so Cherry Studio cannot finish starting. After you confirm, Doctor only clears the read-only state and leaves the file contents untouched.',
+      permFiles: 'Database files that cannot be written',
+      permBlockedDesc: 'Some read-only files belong to another user, so Doctor cannot change them.',
+      permBlocked: 'Adjust the owner or permissions of these files yourself, then diagnose again.',
+      permImmutable: 'Locked',
+      permReadOnly: 'Read-only',
+      permProgress: 'Clearing the read-only state on the database files',
+      resultPermDetail:
+        'The database files are writable again, and Cherry Studio restarted and passed verification. No file contents were changed.',
+      riskDescPerm:
+        'The repair adjusts the read and write permissions of the database files. Confirm that you understand the risk, then start.',
+      riskScopePerm:
+        'Doctor only clears the read-only state, records the original permissions for rollback, and does not modify the database contents.',
       resultBusyDetail:
         'The processes holding the database have stopped, and Cherry Studio restarted and passed verification. No database file was modified.',
       finishBusy: 'Done and close',
@@ -386,6 +421,7 @@
         'restore-journal': 'Unfinished restore journal',
         'restore-stranded': 'Interrupted restore',
         'database-busy': 'Database held by another process',
+        'database-readonly': 'Database files are read-only',
         'logs-fatal': 'Fatal error in logs',
         'data-unwritable': 'Data directory is not writable',
         'disk-space': 'Low disk space',
@@ -573,6 +609,7 @@
     return (
       Boolean(state && state.recovery) ||
       Boolean(state && state.busy && !state.busy.blocked) ||
+      Boolean(state && state.permissions && !state.permissions.blocked) ||
       Boolean(selectedLabel(state))
     )
   }
@@ -610,11 +647,13 @@
             ? recoveryModelCard()
             : state.busy
               ? busyModelCard()
-              : state.candidates?.length
-                ? modelCard()
-                : ['ready', 'failed', 'rolled-back'].includes(phase)
-                  ? noModelCard()
-                  : activityCard()
+              : state.permissions
+                ? permModelCard()
+                : state.candidates?.length
+                  ? modelCard()
+                  : ['ready', 'failed', 'rolled-back'].includes(phase)
+                    ? noModelCard()
+                    : activityCard()
         )
         break
       case 'confirm':
@@ -624,6 +663,9 @@
         } else if (state.busy && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
           blocks.push(busyCard())
           if (!state.busy.blocked) blocks.push(riskCard())
+        } else if (state.permissions && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
+          blocks.push(permCard())
+          if (!state.permissions.blocked) blocks.push(riskCard())
         } else if (!selectedLabel(state) && ['ready', 'failed', 'rolled-back'].includes(phase) && !state.backup) {
           blocks.push(noModelCard())
         } else if (!state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
@@ -638,7 +680,8 @@
         break
       case 'verify':
         blocks.push(
-          ['succeeded', 'failed', 'rolled-back'].includes(phase) && (state.backup || state.failureKind || state.busy || state.recovery)
+          ['succeeded', 'failed', 'rolled-back'].includes(phase) &&
+          (state.backup || state.failureKind || state.busy || state.permissions || state.recovery)
             ? resultCard()
             : activityCard()
         )
@@ -944,6 +987,45 @@
     </section>`
   }
 
+  function permModelCard() {
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('permModelTitle'))}</h2><p class="card-desc">${esc(t('permModelDesc'))}</p></div>
+      </div>
+    </section>`
+  }
+
+  function permCard() {
+    const permissions = state.permissions || {}
+    const files = permissions.files || []
+    const blocked = Boolean(permissions.blocked)
+    const rows = files
+      .map((file) => {
+        const flags = []
+        if (file.readOnly) flags.push(t('permReadOnly'))
+        if (file.immutable) flags.push(t('permImmutable'))
+        if (file.owner && !file.owned) flags.push(`uid ${file.owner}`)
+        const meta = [file.mode, flags.join(' / ')].filter(Boolean).join(' · ')
+        return `<div class="file-row"><div class="file-path">${esc(file.path)}</div>${meta ? `<div class="file-meta">${esc(meta)}</div>` : ''}</div>`
+      })
+      .join('')
+    const blockedBlock = blocked
+      ? `<div class="risk-warning">${ICONS.alert}<span>${esc(t('permBlocked'))}</span></div>
+         <div class="inline-actions">
+           <button class="button ghost small" id="retryDiagnosis" ${busyAction === 'prepare' ? 'disabled' : ''}>
+             ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}${esc(t('retryDiagnosis'))}
+           </button>
+         </div>`
+      : ''
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('permTitle'))}</h2><p class="card-desc">${esc(blocked ? t('permBlockedDesc') : t('permDesc'))}</p></div>
+      </div>
+      ${rows ? `<p class="hint">${esc(t('permFiles'))}</p><div class="file-list">${rows}</div>` : ''}
+      ${blockedBlock}
+    </section>`
+  }
+
   function backupCard() {
     const mode = state.backupMode || 'db'
     const modes = [
@@ -976,8 +1058,9 @@
 
   function riskCard() {
     const busy = Boolean(state.busy)
-    const desc = busy ? t('riskDescBusy') : t('riskDesc')
-    const scope = busy ? t('riskScopeBusy') : t('riskScope')
+    const permissions = Boolean(state.permissions)
+    const desc = busy ? t('riskDescBusy') : permissions ? t('riskDescPerm') : t('riskDesc')
+    const scope = busy ? t('riskScopeBusy') : permissions ? t('riskScopePerm') : t('riskScope')
     return `<section class="card">
       <div class="card-head">
         <div><h2 class="card-title">${esc(t('riskTitle'))}</h2><p class="card-desc">${esc(desc)}</p></div>
@@ -1058,6 +1141,7 @@
   function progressText(phase) {
     if (state.recovery && phase === 'repairing') return t('recoveryProgress')
     if (state.busy && phase === 'repairing') return t('busyProgress')
+    if (state.permissions && phase === 'repairing') return t('permProgress')
     const key = {
       waiting: 'progressWaiting',
       diagnosing: 'progressDiagnosing',
@@ -1152,7 +1236,9 @@
         ? t('resultRecoveryDetail')
         : state.busy
           ? t('resultBusyDetail')
-          : t('resultOkDetail')
+          : state.permissions
+            ? t('resultPermDetail')
+            : t('resultOkDetail')
       : rollbackFailed
         ? t('resultRollbackFailedDetail')
         : rolled
@@ -1176,7 +1262,7 @@
       : ''
     const actions = []
     if (ok) actions.push(`<button class="button small" id="launchButton">${esc(t('launchApp'))}</button>`)
-    if (ok) actions.push(`<button class="button secondary small" id="finishButton">${esc(t(state.busy && !state.backup ? 'finishBusy' : 'finish'))}</button>`)
+    if (ok) actions.push(`<button class="button secondary small" id="finishButton">${esc(t((state.busy || state.permissions) && !state.backup ? 'finishBusy' : 'finish'))}</button>`)
     if (state.reportPath)
       actions.push(`<button class="button ${ok ? 'ghost' : 'secondary'} small" id="reportButton">${esc(t('report'))}</button>`)
     if (state.backup)
@@ -1196,7 +1282,7 @@
           ${reason}
           ${
             state.summary
-              ? `<details class="result-more"><summary>${esc(state.recovery || state.busy ? t('conclusion') : t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
+              ? `<details class="result-more"><summary>${esc(state.recovery || state.busy || state.permissions ? t('conclusion') : t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
               : ''
           }
         </div>

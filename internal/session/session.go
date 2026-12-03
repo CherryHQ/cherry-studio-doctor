@@ -14,6 +14,7 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/agent"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/backup"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/cleanup"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/fileperm"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/ledger"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/occupancy"
@@ -146,6 +147,7 @@ type Snapshot struct {
 	LaunchReason   string              `json:"launchReason,omitempty"`
 	Recovery       *RecoveryView       `json:"recovery,omitempty"`
 	Busy           *occupancy.View     `json:"busy,omitempty"`
+	Permissions    *fileperm.View      `json:"permissions,omitempty"`
 	StartedAt      string              `json:"startedAt,omitempty"`
 	Error          string              `json:"error,omitempty"`
 	FailureKind    string              `json:"failureKind,omitempty"`
@@ -190,6 +192,7 @@ type Session struct {
 	recovery      *restore.StrandedPlan
 	recoveryApply *restore.ApplyResult
 	busy          *occupancy.View
+	permissions   *fileperm.View
 
 	subscribers map[chan []byte]struct{}
 	broadcast   chan struct{}
@@ -340,6 +343,12 @@ func (s *Session) snapshotLocked() Snapshot {
 		copied.Residual = append([]occupancy.Process(nil), s.busy.Residual...)
 		busy = &copied
 	}
+	var permissions *fileperm.View
+	if s.permissions != nil {
+		copied := *s.permissions
+		copied.Files = append([]fileperm.File(nil), s.permissions.Files...)
+		permissions = &copied
+	}
 	return Snapshot{
 		Phase:          s.phase,
 		Locale:         s.cfg.Locale,
@@ -371,6 +380,7 @@ func (s *Session) snapshotLocked() Snapshot {
 		LaunchReason:   s.cfg.LaunchReason,
 		Recovery:       recovery,
 		Busy:           busy,
+		Permissions:    permissions,
 		StartedAt:      s.startedAt,
 		Error:          s.lastError,
 		FailureKind:    s.failureKind,
@@ -546,6 +556,50 @@ func (s *Session) enterBusy(userData, dbPath string, view occupancy.View) {
 	s.phaseSet(PhaseReady)
 }
 
+// permissionsEligible mirrors busyEligible: a manually opened Doctor must not
+// offer to rewrite permissions while the app starts normally.
+func (s *Session) permissionsEligible(view fileperm.View, force bool) bool {
+	if !s.cfg.SkipBootCheck && s.cfg.ParentPID <= 0 && !force {
+		return false
+	}
+	return len(view.Files) > 0
+}
+
+func (s *Session) enterPermissions(userData, dbPath string, view fileperm.View) {
+	names := make([]string, 0, len(view.Files))
+	for _, file := range view.Files {
+		names = append(names, file.Path)
+	}
+	summary := s.text(
+		fmt.Sprintf("%d database file(s) are read-only, so Cherry Studio cannot write to the database.", len(view.Files)),
+		fmt.Sprintf("有 %d 个数据库文件是只读的，Cherry Studio 无法写入数据库。", len(view.Files)),
+	)
+	if view.Blocked {
+		summary = s.text(
+			"Some database files are read-only and belong to another user, so Doctor cannot change them.",
+			"部分数据库文件是只读的，且属于其他用户，Doctor 无法修改。",
+		)
+	}
+	s.mu.Lock()
+	s.permissions = &view
+	s.findings = append(s.findings, model.Finding{Category: "database-readonly", Severity: model.SeverityError, Summary: summary, Evidence: strings.Join(names, ", ")})
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "finding", Name: "database-readonly", Summary: summary, OK: false})
+
+	fingerprint, _ := preflight.Fingerprint(dbPath)
+	s.mu.Lock()
+	s.ledger = ledger.Create(s.cfg.SessionDir, userData, dbPath, s.cfg.BackupMode, fingerprint)
+	_ = ledger.Save(s.ledger)
+	s.mu.Unlock()
+
+	s.addActivity(Activity{
+		Kind:    "step",
+		Summary: s.text("Clearing the read-only state needs no model and does not change the database contents.", "解除只读状态不需要模型，也不会修改数据库内容。"),
+		OK:      true,
+	})
+	s.phaseSet(PhaseReady)
+}
+
 func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.mu.Lock()
 	phase := s.phase
@@ -557,6 +611,7 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.clearFailure()
 	s.mu.Lock()
 	s.busy = nil
+	s.permissions = nil
 	s.recovery = nil
 	s.mu.Unlock()
 
@@ -677,6 +732,12 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	busyView := s.inspectOccupancy(dbPath)
 	if s.busyEligible(busyView, force) {
 		s.enterBusy(userData, dbPath, busyView)
+		return nil
+	}
+
+	permView := fileperm.Inspect(dbPath)
+	if s.permissionsEligible(permView, force) {
+		s.enterPermissions(userData, dbPath, permView)
 		return nil
 	}
 
@@ -1044,12 +1105,19 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	s.mu.Lock()
 	recovery := s.recovery
 	busy := s.busy
+	permissions := s.permissions
 	s.mu.Unlock()
 	if busy != nil {
 		if busy.Blocked {
 			return errors.New(s.text("Close the other programs that use the database, then diagnose again.", "请先关闭其他占用数据库的程序，然后重新诊断。"))
 		}
 		return s.startBusy(runCtx)
+	}
+	if permissions != nil {
+		if permissions.Blocked {
+			return errors.New(s.text("The read-only files belong to another user. Change their ownership or permissions yourself, then diagnose again.", "只读文件属于其他用户。请自行调整文件所有者或权限，然后重新诊断。"))
+		}
+		return s.startPermissions(runCtx)
 	}
 	if recovery != nil {
 		return s.startRecovery(runCtx)
@@ -1509,6 +1577,133 @@ func (s *Session) startBusy(ctx context.Context) error {
 
 func (s *Session) failBusy(detail string) error {
 	s.setFailure("busy", detail)
+	s.markFailed(detail)
+	s.phaseSet(PhaseFailed)
+	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
+	s.writeReport("failed")
+	return errors.New(detail)
+}
+
+// startPermissions clears the read-only state on the database files. It records
+// the original permissions and flags so every failure path restores them
+// exactly; the database contents are never touched.
+func (s *Session) startPermissions(ctx context.Context) error {
+	s.mu.Lock()
+	dbPath := s.dbPath
+	s.startedAt = model.Now()
+	s.mu.Unlock()
+
+	cancelText := s.text("The permission repair was cancelled.", "权限修复已取消。")
+	if ctx.Err() != nil {
+		s.setFailure("cancelled", cancelText)
+		s.markFailed(cancelText)
+		s.phaseSet(PhaseFailed)
+		s.writeReport("failed")
+		return ctx.Err()
+	}
+
+	view := fileperm.Inspect(dbPath)
+	s.mu.Lock()
+	s.permissions = &view
+	s.mu.Unlock()
+	if view.Blocked {
+		return s.failPermissions(s.text(
+			"The read-only files belong to another user. Change their ownership or permissions yourself, then diagnose again.",
+			"只读文件属于其他用户。请自行调整文件所有者或权限，然后重新诊断。",
+		))
+	}
+
+	s.phaseSet(PhaseRepair)
+	s.mu.Lock()
+	if s.ledger != nil && (s.ledger.State == ledger.Preflight || s.ledger.State == ledger.Backup) {
+		_ = s.ledger.Transition(ledger.Running, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+
+	var undo func() error
+	if len(view.Files) == 0 {
+		s.addActivity(Activity{Kind: "step", Summary: s.text("The database files are already writable.", "数据库文件已经可写。"), OK: true})
+	} else {
+		s.addActivity(Activity{Kind: "step", Summary: fmt.Sprintf(s.text("Clearing the read-only state on %d file(s)…", "正在解除 %d 个文件的只读状态…"), len(view.Files)), OK: true})
+		restore, err := fileperm.Repair(view)
+		if err != nil {
+			return s.failPermissions(s.text("Doctor could not make the database writable: ", "Doctor 无法让数据库变为可写：") + err.Error())
+		}
+		undo = restore
+	}
+	s.mu.Lock()
+	s.appliedAt = model.Now()
+	if s.ledger != nil {
+		s.ledger.Update(func(l *ledger.Ledger) { l.AppliedAt = s.appliedAt })
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	for _, file := range view.Files {
+		s.addActivity(Activity{Kind: "log", Summary: s.text("Writable: ", "已可写：") + file.Path, OK: true})
+	}
+	s.addActivity(Activity{Kind: "step", Summary: s.text("The read-only state is cleared. The database was not modified.", "只读状态已解除。数据库没有被修改。"), OK: true})
+
+	revert := func(kind, detail string) error {
+		if undo != nil {
+			if err := undo(); err != nil {
+				kind = "rollback-failed"
+				detail = s.text("Restoring the original permissions failed: ", "恢复原始权限失败：") + err.Error()
+			} else if kind == "cancelled" {
+				detail = s.text("Cancelled; the original permissions were restored.", "已取消，并已恢复原始权限。")
+			} else {
+				detail += s.text(" The original permissions were restored.", " 原始权限已恢复。")
+			}
+		}
+		s.setFailure(kind, detail)
+		s.markFailed(detail)
+		s.phaseSet(PhaseFailed)
+		s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
+		s.writeReport("failed")
+		return errors.New(detail)
+	}
+
+	if ctx.Err() != nil {
+		return revert("cancelled", cancelText)
+	}
+	locked, probeErr := sqlitex.ProbeWrite(dbPath)
+	if probeErr != nil {
+		return revert("not-applied", s.text("The database could not be write-tested: ", "无法测试数据库的写入：")+probeErr.Error())
+	}
+	if locked {
+		return revert("not-applied", s.text("The database is locked by another process. Close it, then diagnose again.", "数据库被其他进程锁定。请关闭后重新诊断。"))
+	}
+
+	s.mu.Lock()
+	s.summary = fmt.Sprintf(s.text("Cleared the read-only state on %d database file(s). The file contents were not changed.", "已解除 %d 个数据库文件的只读状态。文件内容没有被修改。"), len(view.Files))
+	s.mu.Unlock()
+
+	s.phaseSet(PhaseVerify)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
+	result := s.verify(ctx)
+	if ctx.Err() != nil {
+		return revert("cancelled", s.text("The repair was cancelled before verification finished.", "修复在验证完成前被取消。"))
+	}
+	if !result.OK {
+		return revert("not-applied", result.Detail)
+	}
+
+	s.mu.Lock()
+	s.outcome = "succeeded"
+	s.finishedAt = model.Now()
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Succeeded, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.phaseSet(PhaseSucceeded)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("The database is writable and Cherry Studio started.", "数据库已可写，Cherry Studio 已启动。"), OK: true})
+	s.writeReport("succeeded")
+	return nil
+}
+
+func (s *Session) failPermissions(detail string) error {
+	s.setFailure("permissions", detail)
 	s.markFailed(detail)
 	s.phaseSet(PhaseFailed)
 	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})

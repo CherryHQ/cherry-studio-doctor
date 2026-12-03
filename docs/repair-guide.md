@@ -26,6 +26,10 @@ cherry-studio-doctor --user-data "<user data dir>" --executable "<Cherry Studio 
 
 If a leftover Cherry Studio process still has the database open, Cherry Studio cannot start. Doctor lists the processes that hold or may hold the database; after you type the same confirmation, it asks them to exit and forces the ones that ignore the request. This cleanup needs no model and creates no backup, and it never changes the database file. Processes that are not Cherry Studio are never ended: close them yourself, then diagnose again, because the database must be released before any repair can continue.
 
+## When the database files are read-only
+
+If the database file itself is read-only, Cherry Studio cannot write to it. This happens after copying or restoring files that kept their read-only permissions, or when macOS has the file locked. Doctor lists the files it cannot write. After you type the same confirmation, it clears only the read-only state and records the original permissions so a failure or cancellation restores them. The file contents are not changed, and no model is needed. Files that belong to another user cannot be changed by Doctor: adjust their owner or permissions yourself, then diagnose again.
+
 ## If something goes wrong
 
 - The backup archive and the session directory are shown on the result page and in the report. Keep the report if you need support.

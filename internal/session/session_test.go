@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CherryHQ/cherry-studio-doctor/internal/fileperm"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/ledger"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/occupancy"
@@ -742,6 +743,94 @@ func TestBusyCleanupEndsTheHolderWithoutTouchingData(t *testing.T) {
 	_ = holder.Wait()
 	if processAlive(holder.Process.Pid) {
 		t.Fatal("the database holder is still running")
+	}
+}
+
+func TestReadOnlyDatabaseIsMadeWritableWithoutTouchingData(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses permission bits")
+	}
+	e := newEnv(t, nil, testdb.Options{})
+	dbPath := e.databasePath()
+	before := fileDigest(t, dbPath)
+	if err := os.Chmod(dbPath, 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	session, err := New(Config{
+		Platform:      paths.Linux,
+		Home:          t.TempDir(),
+		Env:           map[string]string{},
+		UserData:      e.userData,
+		SessionDir:    filepath.Join(t.TempDir(), "doctor-session"),
+		SkipRelaunch:  true,
+		SkipBootCheck: true,
+		Headless:      true,
+		Locale:        "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := session.Snapshot()
+	if snapshot.Phase != PhaseReady {
+		t.Fatalf("phase = %s, error = %s", snapshot.Phase, snapshot.Error)
+	}
+	if snapshot.Busy != nil {
+		t.Fatalf("a read-only database must not enter the busy flow: %+v", snapshot.Busy)
+	}
+	if snapshot.Permissions == nil || len(snapshot.Permissions.Files) != 1 {
+		t.Fatalf("permissions view = %+v, findings = %+v", snapshot.Permissions, snapshot.Findings)
+	}
+	if snapshot.Permissions.Files[0].Path != dbPath || !snapshot.Permissions.Files[0].ReadOnly {
+		t.Fatalf("file description = %+v", snapshot.Permissions.Files[0])
+	}
+
+	if err := session.Start(t.Context(), StartRequest{Mode: model.BackupDB, Risk: "repair"}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot = session.Snapshot()
+	if snapshot.Phase != PhaseSucceeded {
+		t.Fatalf("phase = %s, failure = %s (%s)", snapshot.Phase, snapshot.FailureKind, snapshot.FailureDetail)
+	}
+	if snapshot.Backup != nil || snapshot.CanRollback {
+		t.Fatalf("a permission-only repair must not create a backup: %+v", snapshot)
+	}
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o200 == 0 {
+		t.Fatalf("the database is still read-only: %s", info.Mode())
+	}
+	if digest := fileDigest(t, dbPath); digest != before {
+		t.Fatal("the permission repair modified the database file")
+	}
+}
+
+func TestPermissionsRequireLauncherContext(t *testing.T) {
+	session, err := New(Config{
+		Platform:   paths.Linux,
+		Home:       t.TempDir(),
+		Env:        map[string]string{},
+		UserData:   t.TempDir(),
+		SessionDir: filepath.Join(t.TempDir(), "doctor-session"),
+		Locale:     "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := fileperm.View{Files: []fileperm.File{{Path: "index.db", ReadOnly: true}}}
+	if session.permissionsEligible(view, false) {
+		t.Fatal("a manually opened Doctor must not offer to rewrite permissions")
+	}
+	if !session.permissionsEligible(view, true) {
+		t.Fatal("a forced check may repair permissions")
+	}
+	if session.permissionsEligible(fileperm.View{}, true) {
+		t.Fatal("a writable database needs no permission repair")
 	}
 }
 
