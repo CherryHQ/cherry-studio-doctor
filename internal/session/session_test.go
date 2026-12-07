@@ -187,6 +187,16 @@ func insertMigrationSQL() string {
 	return `{"sql":"INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('seed', 0)"}`
 }
 
+func TestPrepareRefusesWhileARestoreIsRunning(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	e.session.restoreMu.Lock()
+	err := e.session.Prepare(t.Context(), true)
+	e.session.restoreMu.Unlock()
+	if err == nil {
+		t.Fatal("prepare must not run while a restore holds the lock")
+	}
+}
+
 func TestPrepareValidatesTheConfiguredModel(t *testing.T) {
 	e := newEnv(t, nil, testdb.Options{})
 	if err := e.session.Prepare(t.Context(), false); err != nil {

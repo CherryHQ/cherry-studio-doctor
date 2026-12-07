@@ -1026,6 +1026,10 @@ func (s *Session) enterJournal(userData, dbPath string, view sqliterepair.View) 
 }
 
 func (s *Session) Prepare(ctx context.Context, force bool) error {
+	if !s.restoreMu.TryLock() {
+		return errors.New("a backup restore is already running")
+	}
+	defer s.restoreMu.Unlock()
 	s.mu.Lock()
 	phase := s.phase
 	s.mu.Unlock()
