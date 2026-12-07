@@ -103,6 +103,9 @@
       journalModelTitle: '这次修复不需要模型',
       journalModelDesc:
         '数据库存在未完成的日志或 WAL，导致 Cherry Studio 无法打开。Doctor 会让 SQLite 自行回滚或重放，并在开始前按字节备份数据库文件，不需要模型或 API Key。',
+      fixedModelTitle: '这次修复不需要模型',
+      fixedModelDesc:
+        'Doctor 发现可以用固定步骤修复的问题：迁移记录与应用内置迁移不一致，或上次会话残留了运行中的任务。修复不需要模型或 API Key，开始前会创建备份，验证失败时自动恢复原始数据。',
       journalTitle: '数据库日志未完成',
       journalDesc:
         '以下残留文件让数据库处于未完成状态。确认后，Doctor 会先按字节备份，再让 SQLite 回滚日志或重放 WAL，并校验完整性。',
@@ -143,6 +146,8 @@
       riskTitle: '风险确认',
       riskDesc: '修复会修改数据库。请确认你理解风险，然后开始修复。',
       riskScope: '修复会写入数据库。若验证失败，Doctor 会自动回滚到上面的备份。',
+      riskDescFixed: '修复会重写迁移记录或取消中断的任务。请确认你理解风险，然后开始修复。',
+      riskScopeFixed: 'Doctor 只修改迁移记录或任务状态；开始前会创建备份，验证失败时会自动恢复原始数据。',
       riskLabel: '输入 {phrase} 以确认继续',
       startRepair: '开始修复',
       mismatch: '确认文字不匹配',
@@ -367,6 +372,9 @@
       journalModelTitle: 'No model is needed for this repair',
       journalModelDesc:
         'An unfinished journal or WAL is preventing Cherry Studio from opening the database. Doctor lets SQLite roll it back or replay it, after copying the database files byte-for-byte. No model or API key is used.',
+      fixedModelTitle: 'No model is needed for this repair',
+      fixedModelDesc:
+        'Doctor found a problem it fixes with fixed steps: the migration ledger does not match the migrations bundled with the app, or the previous session left jobs marked running. No model or API key is used; a backup is created first and the original data is restored if verification fails.',
       journalTitle: 'The database has an unfinished journal',
       journalDesc:
         'These leftover files leave the database in an unfinished state. After you confirm, Doctor copies the files byte-for-byte, lets SQLite roll back the journal or replay the WAL, and checks integrity.',
@@ -411,6 +419,8 @@
       riskDesc: 'The repair writes to the database. Confirm that you understand the risk, then start the repair.',
       riskScope:
         'The repair writes to the database. If verification fails, Doctor rolls back to the backup above automatically.',
+      riskDescFixed: 'The repair rewrites the migration ledger or cancels interrupted jobs. Confirm that you understand the risk, then start the repair.',
+      riskScopeFixed: 'Doctor only changes the migration ledger or job rows; a backup is created first and the original data is restored automatically if verification fails.',
       riskLabel: 'Type {phrase} to continue',
       startRepair: 'Start repair',
       mismatch: 'The confirmation text does not match',
@@ -704,6 +714,7 @@
       Boolean(state && state.busy && !state.busy.blocked) ||
       Boolean(state && state.permissions && !state.permissions.blocked) ||
       Boolean(state && state.journal) ||
+      Boolean(state && state.modelFree) ||
       Boolean(selectedLabel(state))
     )
   }
@@ -737,19 +748,21 @@
         break
       case 'model':
         blocks.push(
-          state.recovery
-            ? recoveryModelCard()
-            : state.busy
-              ? busyModelCard()
-              : state.permissions
-                ? permModelCard()
-                : state.journal
-                  ? journalModelCard()
-                  : state.candidates?.length
-                  ? modelCard()
-                  : ['ready', 'failed', 'rolled-back'].includes(phase)
-                    ? noModelCard()
-                    : activityCard()
+          state.modelFree
+            ? modelFreeCard()
+            : state.recovery
+              ? recoveryModelCard()
+              : state.busy
+                ? busyModelCard()
+                : state.permissions
+                  ? permModelCard()
+                  : state.journal
+                    ? journalModelCard()
+                    : state.candidates?.length
+                      ? modelCard()
+                      : ['ready', 'failed', 'rolled-back'].includes(phase)
+                        ? noModelCard()
+                        : activityCard()
         )
         break
       case 'confirm':
@@ -764,6 +777,9 @@
           if (!state.permissions.blocked) blocks.push(riskCard())
         } else if (state.journal && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
           blocks.push(journalCard())
+          blocks.push(riskCard())
+        } else if (state.modelFree && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
+          blocks.push(modelFreeCard())
           blocks.push(riskCard())
         } else if (!selectedLabel(state) && ['ready', 'failed', 'rolled-back'].includes(phase) && !state.backup) {
           blocks.push(noModelCard())
@@ -1114,6 +1130,14 @@
     </section>`
   }
 
+  function modelFreeCard() {
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('fixedModelTitle'))}</h2><p class="card-desc">${esc(t('fixedModelDesc'))}</p></div>
+      </div>
+    </section>`
+  }
+
   function journalCard() {
     const journal = state.journal || {}
     const files = journal.files || []
@@ -1202,20 +1226,25 @@
     const busy = Boolean(state.busy)
     const permissions = Boolean(state.permissions)
     const journal = Boolean(state.journal)
+    const fixed = Boolean(state.modelFree) && !busy && !permissions && !journal && !state.recovery
     const desc = busy
       ? t('riskDescBusy')
       : permissions
         ? t('riskDescPerm')
         : journal
           ? t('riskDescJournal')
-          : t('riskDesc')
+          : fixed
+            ? t('riskDescFixed')
+            : t('riskDesc')
     const scope = busy
       ? t('riskScopeBusy')
       : permissions
         ? t('riskScopePerm')
         : journal
           ? t('riskScopeJournal')
-          : t('riskScope')
+          : fixed
+            ? t('riskScopeFixed')
+            : t('riskScope')
     return `<section class="card">
       <div class="card-head">
         <div><h2 class="card-title">${esc(t('riskTitle'))}</h2><p class="card-desc">${esc(desc)}</p></div>
@@ -1440,7 +1469,7 @@
           ${reason}
           ${
             state.summary
-              ? `<details class="result-more"><summary>${esc(state.recovery || state.busy || state.permissions || state.journal ? t('conclusion') : t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
+              ? `<details class="result-more"><summary>${esc(state.recovery || state.busy || state.permissions || state.journal || state.modelFree ? t('conclusion') : t('summary'))}</summary><p class="result-detail">${esc(plainText(state.summary))}</p></details>`
               : ''
           }
         </div>

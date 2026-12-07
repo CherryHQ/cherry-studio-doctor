@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +16,9 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/backup"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/cleanup"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/fileperm"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/jobs"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/ledger"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/migrationchain"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/occupancy"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
@@ -177,11 +180,19 @@ type Snapshot struct {
 	Busy           *occupancy.View     `json:"busy,omitempty"`
 	Permissions    *fileperm.View      `json:"permissions,omitempty"`
 	Journal        *sqliterepair.View  `json:"journal,omitempty"`
-	StartedAt      string              `json:"startedAt,omitempty"`
-	Error          string              `json:"error,omitempty"`
-	FailureKind    string              `json:"failureKind,omitempty"`
-	FailureDetail  string              `json:"failureDetail,omitempty"`
-	Version        int                 `json:"version"`
+	// ModelFree is set when a fixed repair branch was selected, so the UI and
+	// headless mode do not require a model or API key.
+	ModelFree     bool   `json:"modelFree,omitempty"`
+	StartedAt     string `json:"startedAt,omitempty"`
+	Error         string `json:"error,omitempty"`
+	FailureKind   string `json:"failureKind,omitempty"`
+	FailureDetail string `json:"failureDetail,omitempty"`
+	Version       int    `json:"version"`
+}
+
+type migrationPlan struct {
+	Folder string
+	View   migrationchain.View
 }
 
 type Session struct {
@@ -224,6 +235,8 @@ type Session struct {
 	permissions   *fileperm.View
 	journal       *sqliterepair.View
 	journalTried  bool
+	migration     *migrationPlan
+	interrupted   *jobs.View
 	noticeAck     bool
 
 	subscribers map[chan []byte]struct{}
@@ -407,6 +420,13 @@ func (s *Session) snapshotLocked() Snapshot {
 		copied.Files = append([]sqliterepair.File(nil), s.journal.Files...)
 		journal = &copied
 	}
+	modelFree := s.recovery != nil || s.busy != nil || s.permissions != nil || s.journal != nil
+	if s.migration != nil && s.migration.View.Repairable {
+		modelFree = true
+	}
+	if s.migration == nil && s.interrupted != nil && len(s.interrupted.Running) > 0 {
+		modelFree = true
+	}
 	return Snapshot{
 		Phase:          s.phase,
 		Locale:         s.cfg.Locale,
@@ -442,6 +462,7 @@ func (s *Session) snapshotLocked() Snapshot {
 		Busy:           busy,
 		Permissions:    permissions,
 		Journal:        journal,
+		ModelFree:      modelFree,
 		StartedAt:      s.startedAt,
 		Error:          s.lastError,
 		FailureKind:    s.failureKind,
@@ -617,6 +638,151 @@ func (s *Session) enterBusy(userData, dbPath string, view occupancy.View) {
 	s.phaseSet(PhaseReady)
 }
 
+// inspectInterruptedData reports the two interrupted-state classes Doctor can
+// repair without a model: a forked migration ledger and jobs a dead session
+// left marked running.
+func (s *Session) inspectInterruptedData(dbPath string) {
+	folder, err := migrationchain.Locate(s.cfg.Platform, s.cfg.Executable)
+	if err == nil {
+		if handle, openErr := sqlitex.OpenSnapshot(dbPath); openErr == nil {
+			view, inspectErr := migrationchain.Inspect(handle.SQL, folder)
+			handle.Close()
+			if inspectErr == nil {
+				s.reportMigration(dbPath, folder, view)
+			}
+		}
+	}
+	if handle, openErr := sqlitex.OpenSnapshot(dbPath); openErr == nil {
+		view, inspectErr := jobs.Inspect(handle.SQL)
+		handle.Close()
+		if inspectErr == nil && len(view.Running) > 0 {
+			s.reportInterrupted(view)
+		}
+	}
+}
+
+func (s *Session) reportMigration(dbPath, folder string, view migrationchain.View) {
+	if view.Status != migrationchain.StatusFork && view.Status != migrationchain.StatusAhead {
+		return
+	}
+	severity := model.SeverityError
+	var summary, evidence string
+	if view.Status == migrationchain.StatusAhead {
+		severity = model.SeverityWarning
+		summary = s.text(
+			"The database was migrated by a newer Cherry Studio than the installed one. Update the app instead of repairing this database.",
+			"数据库由比当前安装版本更新的 Cherry Studio 迁移。请升级应用，而不是修复这个数据库。",
+		)
+		evidence = fmt.Sprintf("%d recorded migration(s), %d bundled", len(view.Ledger), len(view.Entries))
+	} else {
+		ok, missing, err := migrationchain.ContainsSnapshot(dbPath, view.Entries)
+		view.Repairable = err == nil && ok
+		view.Missing = missing
+		switch {
+		case view.Repairable:
+			summary = s.text(
+				"The migration ledger does not match the app's bundled chain, but the database already contains every expected object, so Doctor can rewrite the ledger.",
+				"迁移记录与应用内置迁移链不一致，但数据库已包含全部目标对象，Doctor 可以重写迁移记录。",
+			)
+			evidence = fmt.Sprintf("%d bundled migration(s)", len(view.Entries))
+		case err != nil:
+			summary = s.text(
+				"The migration ledger does not match the app's bundled chain and Doctor could not verify the schema.",
+				"迁移记录与应用内置迁移链不一致，Doctor 无法验证数据库结构。",
+			)
+			evidence = err.Error()
+		default:
+			summary = fmt.Sprintf(s.text(
+				"The migration ledger does not match the app's bundled chain, and %d object(s) the chain creates are missing, so Doctor will not rewrite the ledger.",
+				"迁移记录与应用内置迁移链不一致，且缺少 %d 个迁移链创建的对象，Doctor 不会重写迁移记录。",
+			), len(missing))
+			evidence = limitList(missing, 5)
+		}
+	}
+	s.mu.Lock()
+	s.findings = append(s.findings, model.Finding{Category: "migration-ledger", Severity: severity, Summary: summary, Evidence: evidence})
+	if view.Status == migrationchain.StatusFork {
+		s.migration = &migrationPlan{Folder: folder, View: view}
+	}
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "finding", Name: "migration-ledger", Summary: summary, OK: severity != model.SeverityError})
+}
+
+func (s *Session) reportInterrupted(view jobs.View) {
+	summary := fmt.Sprintf(s.text(
+		"%d interrupted job(s) are still marked running after the previous session ended, which can keep startup recovery busy.",
+		"有 %d 个任务在上次会话结束后仍标记为运行中，可能让启动恢复持续占用 CPU。",
+	), len(view.Running))
+	s.mu.Lock()
+	s.interrupted = &view
+	s.findings = append(s.findings, model.Finding{
+		Category: "job-interrupted",
+		Severity: model.SeverityError,
+		Summary:  summary,
+		Evidence: interruptedTypes(view),
+	})
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "finding", Name: "job-interrupted", Summary: summary, OK: false})
+}
+
+func interruptedTypes(view jobs.View) string {
+	counts := make(map[string]int, len(view.Running))
+	for _, job := range view.Running {
+		counts[job.Type]++
+	}
+	names := make([]string, 0, len(counts))
+	for name := range counts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		parts = append(parts, fmt.Sprintf("%s (%d)", name, counts[name]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func limitList(values []string, limit int) string {
+	if len(values) <= limit {
+		return strings.Join(values, ", ")
+	}
+	return strings.Join(values[:limit], ", ") + fmt.Sprintf(", +%d more", len(values)-limit)
+}
+
+func (s *Session) enterMigration(userData, dbPath string, plan migrationPlan) {
+	s.mu.Lock()
+	s.migration = &plan
+	s.mu.Unlock()
+	s.addActivity(Activity{
+		Kind:    "step",
+		Summary: s.text("Rewriting the migration ledger needs no model; a consistent backup is created first.", "重写迁移记录不需要模型；开始前会先创建一致备份。"),
+		OK:      true,
+	})
+	s.createFixedLedger(userData, dbPath)
+	s.phaseSet(PhaseReady)
+}
+
+func (s *Session) enterInterrupted(userData, dbPath string, view jobs.View) {
+	s.mu.Lock()
+	s.interrupted = &view
+	s.mu.Unlock()
+	s.addActivity(Activity{
+		Kind:    "step",
+		Summary: s.text("Cancelling interrupted jobs needs no model; a consistent backup is created first.", "取消中断的任务不需要模型；开始前会先创建一致备份。"),
+		OK:      true,
+	})
+	s.createFixedLedger(userData, dbPath)
+	s.phaseSet(PhaseReady)
+}
+
+func (s *Session) createFixedLedger(userData, dbPath string) {
+	fingerprint, _ := preflight.Fingerprint(dbPath)
+	s.mu.Lock()
+	s.ledger = ledger.Create(s.cfg.SessionDir, userData, dbPath, s.cfg.BackupMode, fingerprint)
+	_ = ledger.Save(s.ledger)
+	s.mu.Unlock()
+}
+
 // permissionsEligible mirrors busyEligible: a manually opened Doctor must not
 // offer to rewrite permissions while the app starts normally.
 func (s *Session) permissionsEligible(view fileperm.View, force bool) bool {
@@ -704,6 +870,8 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.permissions = nil
 	s.journal = nil
 	s.recovery = nil
+	s.migration = nil
+	s.interrupted = nil
 	s.mu.Unlock()
 
 	resolved := paths.Locate(s.cfg.Platform, s.cfg.Home, s.cfg.Env, s.cfg.Executable, s.cfg.UserData)
@@ -855,6 +1023,22 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.mu.Unlock()
 	if !journalTried && len(journalView.Files) > 0 {
 		s.enterJournal(userData, dbPath, journalView)
+		return nil
+	}
+
+	s.inspectInterruptedData(dbPath)
+	s.mu.Lock()
+	migration := s.migration
+	interrupted := s.interrupted
+	s.mu.Unlock()
+	if migration != nil && migration.View.Repairable {
+		s.enterMigration(userData, dbPath, *migration)
+		return nil
+	}
+	// A forked ledger Doctor cannot verify keeps the schema first: a job
+	// cleanup would still fail verification and roll back.
+	if migration == nil && interrupted != nil && len(interrupted.Running) > 0 {
+		s.enterInterrupted(userData, dbPath, *interrupted)
 		return nil
 	}
 
@@ -1207,6 +1391,8 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	busy := s.busy
 	permissions := s.permissions
 	journal := s.journal
+	migration := s.migration
+	interrupted := s.interrupted
 	s.mu.Unlock()
 	if busy != nil {
 		if busy.Blocked {
@@ -1222,6 +1408,12 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	}
 	if journal != nil {
 		return s.startJournal(runCtx)
+	}
+	if migration != nil && migration.View.Repairable {
+		return s.startMigration(runCtx, *migration)
+	}
+	if migration == nil && interrupted != nil && len(interrupted.Running) > 0 {
+		return s.startInterrupted(runCtx, *interrupted)
 	}
 	if recovery != nil {
 		return s.startRecovery(runCtx)
@@ -1854,6 +2046,229 @@ func (s *Session) revertJournal(undo func() error, kind, detail string) error {
 			} else {
 				detail += s.text(" The original database files were restored.", " 原始数据库文件已恢复。")
 			}
+		}
+	}
+	s.setFailure(kind, detail)
+	s.markFailed(detail)
+	s.phaseSet(PhaseFailed)
+	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
+	s.writeReport("failed")
+	return errors.New(detail)
+}
+
+// startMigration rewrites a forked migration ledger to the chain bundled with
+// the installed app. The schema already contains every expected object; only
+// __drizzle_migrations changes, and a failed verification restores the rows.
+func (s *Session) startMigration(ctx context.Context, plan migrationPlan) error {
+	s.mu.Lock()
+	dbPath := s.dbPath
+	s.startedAt = model.Now()
+	s.mu.Unlock()
+
+	cancelText := s.text("The migration ledger repair was cancelled.", "迁移记录修复已取消。")
+	if ctx.Err() != nil {
+		return s.failFixed("cancelled", cancelText)
+	}
+	if err := s.backupForFixedRepair(); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return s.failFixed("cancelled", cancelText)
+	}
+
+	s.beginFixedRepair()
+	s.addActivity(Activity{Kind: "step", Summary: fmt.Sprintf(s.text(
+		"Rewriting the ledger to the %d bundled migrations", "正在把迁移记录重写为内置的 %d 条迁移",
+	), len(plan.View.Entries)), OK: true})
+	change, err := migrationchain.RewriteLedger(dbPath, plan.View.Entries)
+	if err != nil {
+		return s.failFixed("not-applied", s.text("Doctor could not rewrite the migration ledger: ", "Doctor 无法重写迁移记录：")+err.Error())
+	}
+	s.markFixedApplied()
+
+	s.phaseSet(PhaseVerify)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
+	verifyResult := s.verify(ctx)
+	undo := func() error { return migrationchain.UndoLedger(dbPath, change) }
+	if ctx.Err() != nil {
+		return s.revertFixed(undo, "cancelled",
+			s.text("The repair was cancelled before verification finished.", "修复在验证完成前被取消。"),
+			s.text("The original migration ledger was restored.", "原始迁移记录已恢复。"))
+	}
+	if !verifyResult.OK {
+		return s.revertFixed(undo, "not-applied", verifyResult.Detail,
+			s.text("The original migration ledger was restored.", "原始迁移记录已恢复。"))
+	}
+
+	s.mu.Lock()
+	s.outcome = "succeeded"
+	s.summary = s.text(
+		"The migration ledger now matches the installed app, and Cherry Studio started.",
+		"迁移记录已与当前安装的应用一致，Cherry Studio 已启动。",
+	)
+	s.finishedAt = model.Now()
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Succeeded, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.phaseSet(PhaseSucceeded)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Migration ledger verified", "迁移记录已通过验证"), OK: true})
+	s.writeReport("succeeded")
+	return nil
+}
+
+// startInterrupted cancels jobs the previous session left running. Doctor holds
+// the database exclusively, so no live process owns those rows.
+func (s *Session) startInterrupted(ctx context.Context, view jobs.View) error {
+	s.mu.Lock()
+	dbPath := s.dbPath
+	s.startedAt = model.Now()
+	s.mu.Unlock()
+
+	cancelText := s.text("Cancelling the interrupted jobs was cancelled.", "取消中断任务的操作已取消。")
+	if ctx.Err() != nil {
+		return s.failFixed("cancelled", cancelText)
+	}
+	if err := s.backupForFixedRepair(); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return s.failFixed("cancelled", cancelText)
+	}
+
+	s.beginFixedRepair()
+	s.addActivity(Activity{Kind: "step", Summary: fmt.Sprintf(s.text(
+		"Cancelling %d interrupted job(s)", "正在取消 %d 个中断的任务",
+	), len(view.Running)), OK: true})
+	previous, err := jobs.Cancel(dbPath)
+	if err != nil {
+		return s.failFixed("not-applied", s.text("Doctor could not cancel the interrupted jobs: ", "Doctor 无法取消中断的任务：")+err.Error())
+	}
+	if len(previous) == 0 {
+		s.mu.Lock()
+		s.outcome = "succeeded"
+		s.summary = s.text("No interrupted job remained, so no change was needed.", "已经没有中断的任务，无需修改。")
+		s.finishedAt = model.Now()
+		s.mu.Unlock()
+		s.phaseSet(PhaseSucceeded)
+		s.writeReport("succeeded")
+		return nil
+	}
+	s.markFixedApplied()
+
+	s.phaseSet(PhaseVerify)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
+	verifyResult := s.verify(ctx)
+	undo := func() error { return jobs.Restore(dbPath, previous) }
+	if ctx.Err() != nil {
+		return s.revertFixed(undo, "cancelled",
+			s.text("The repair was cancelled before verification finished.", "修复在验证完成前被取消。"),
+			s.text("The interrupted jobs were restored.", "中断任务已恢复原状。"))
+	}
+	if !verifyResult.OK {
+		return s.revertFixed(undo, "not-applied", verifyResult.Detail,
+			s.text("The interrupted jobs were restored.", "中断任务已恢复原状。"))
+	}
+
+	s.mu.Lock()
+	s.outcome = "succeeded"
+	s.summary = fmt.Sprintf(s.text(
+		"%d interrupted job(s) were cancelled, and Cherry Studio started.",
+		"已取消 %d 个中断的任务，Cherry Studio 已启动。",
+	), len(previous))
+	s.finishedAt = model.Now()
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Succeeded, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.phaseSet(PhaseSucceeded)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Interrupted jobs cleared", "中断任务已清理"), OK: true})
+	s.writeReport("succeeded")
+	return nil
+}
+
+func (s *Session) backupForFixedRepair() error {
+	s.phaseSet(PhaseBackup)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Creating a consistent backup", "正在创建数据备份"), OK: true})
+	s.mu.Lock()
+	mode := s.cfg.BackupMode
+	backupDir := filepath.Join(s.cfg.SessionDir, "backup")
+	userData, dbPath := s.userData, s.dbPath
+	logsDir, bootConfig := s.logsDir, s.bootConfig
+	s.mu.Unlock()
+	result, err := backup.Create(backup.Options{
+		UserData:       userData,
+		DBPath:         dbPath,
+		LogsDir:        logsDir,
+		BootConfigPath: bootConfig,
+		Mode:           mode,
+		BackupDir:      backupDir,
+	})
+	if err != nil {
+		return s.failFixed("not-applied", s.text("Backup failed: ", "备份失败：")+err.Error())
+	}
+	s.mu.Lock()
+	s.backup = result
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Backup, func(l *ledger.Ledger) {
+			l.BackupPath = result.Path
+			l.BackupSHA = result.SHA256
+			l.BackupMode = result.Mode
+		})
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.addActivity(Activity{Kind: "backup", Name: result.Path, Summary: result.SHA256, OK: true})
+	return nil
+}
+
+func (s *Session) beginFixedRepair() {
+	s.phaseSet(PhaseRepair)
+	s.mu.Lock()
+	if s.ledger != nil && (s.ledger.State == ledger.Preflight || s.ledger.State == ledger.Backup) {
+		_ = s.ledger.Transition(ledger.Running, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) markFixedApplied() {
+	s.mu.Lock()
+	s.appliedAt = model.Now()
+	if s.ledger != nil {
+		s.ledger.Update(func(l *ledger.Ledger) { l.AppliedAt = s.appliedAt })
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) failFixed(kind, detail string) error {
+	s.setFailure(kind, detail)
+	s.markFailed(detail)
+	s.phaseSet(PhaseFailed)
+	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
+	s.writeReport("failed")
+	return errors.New(detail)
+}
+
+func (s *Session) revertFixed(undo func() error, kind, detail, restored string) error {
+	if err := undo(); err != nil {
+		kind = "rollback-failed"
+		detail = s.text("Restoring the previous state failed: ", "恢复原状态失败：") + err.Error()
+	} else {
+		s.mu.Lock()
+		s.appliedAt = ""
+		if s.ledger != nil {
+			s.ledger.Update(func(l *ledger.Ledger) { l.AppliedAt = "" })
+			_ = ledger.Save(s.ledger)
+		}
+		s.mu.Unlock()
+		if kind == "cancelled" {
+			detail = detail + restored
+		} else {
+			detail += s.text(" ", " ") + restored
 		}
 	}
 	s.setFailure(kind, detail)

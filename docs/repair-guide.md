@@ -34,6 +34,18 @@ If the database file itself is read-only, Cherry Studio cannot write to it. This
 
 A crash or a forced exit can leave a rollback journal or a WAL file behind. SQLite can usually resolve it on the next open, but the half-written state makes the database look corrupt and Cherry Studio cannot start. Doctor lists the leftover files. After you type the same confirmation, it copies the database and the sidecar files byte-for-byte before opening it read-write, then lets SQLite roll back the journal or replay and checkpoint the WAL. `quick_check` must pass, and Doctor starts Cherry Studio to confirm. If any step fails, or you cancel, the original bytes are restored. No model is used. Replaying a WAL keeps its rows; discarding one that SQLite cannot replay may lose only the transactions that existed in that WAL, and the warning is shown before you confirm.
 
+## When the migration ledger does not match the app
+
+Cherry Studio records applied migrations in the database. If the database was restored from another release, or came from a build whose migrations differ from the installed app, the recorded chain no longer matches the migrations bundled with the app. The app then skips or re-runs migrations and cannot start.
+
+Doctor compares the recorded chain with the migrations shipped inside the installed app. If the database was migrated by a newer app, Doctor recommends updating Cherry Studio instead of changing the database. If the recorded chain diverged but the database already contains every table, column, index, view, trigger, and foreign key the bundled migrations create, Doctor creates a backup, rewrites only the `__drizzle_migrations` rows, and starts Cherry Studio to confirm. On failure or cancellation the original rows are put back, and nothing else in the database changes. If any expected object is missing, Doctor refuses and lists what is missing: restore the backup made before the database was altered, or update the app. No model is used.
+
+## When jobs are stuck from a previous session
+
+A crash can leave jobs recorded as running after the process that owned them is gone. Cherry Studio's startup recovery then keeps inspecting these rows, which can hold up the queue and keep the app busy.
+
+Doctor only runs after Cherry Studio has exited and holds the database itself, so a row still marked running belongs to no live process. Doctor creates a backup, marks those rows as cancelled with a `JOB_CANCELLED` error, and starts Cherry Studio to confirm. On failure or cancellation the exact previous rows are restored. Pending and delayed jobs are counted but not changed. No model is used.
+
 ## If something goes wrong
 
 - The backup archive and the session directory are shown on the result page and in the report. Keep the report if you need support.
