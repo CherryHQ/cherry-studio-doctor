@@ -30,6 +30,7 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/restore"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/sqliterepair"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/sqlitex"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/userbackup"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/verify"
 )
 
@@ -242,9 +243,10 @@ type Session struct {
 	subscribers map[chan []byte]struct{}
 	broadcast   chan struct{}
 
-	runMu   sync.Mutex
-	running bool
-	done    chan struct{}
+	runMu     sync.Mutex
+	running   bool
+	restoreMu sync.Mutex
+	done      chan struct{}
 }
 
 func New(cfg Config) (*Session, error) {
@@ -279,6 +281,89 @@ func New(cfg Config) (*Session, error) {
 }
 
 func (s *Session) Config() Config { return s.cfg }
+
+// BackupDiscovery lists ZIP files in the local backup directory configured by
+// the app. It is read-only and works before Prepare has resolved user data.
+func (s *Session) BackupDiscovery() userbackup.Discovery {
+	return userbackup.Discover(s.resolveUserData())
+}
+
+// InspectBackup validates one backup ZIP and returns a restore preview without
+// writing to the archive or the live installation.
+func (s *Session) InspectBackup(path string) (*userbackup.Report, error) {
+	return userbackup.Inspect(path, userbackup.Options{
+		UserData:   s.resolveUserData(),
+		Platform:   s.cfg.Platform,
+		Executable: s.cfg.Executable,
+	})
+}
+
+// RestoreBackup replaces the live data with a validated Cherry Studio backup.
+// It is refused while a repair is running or after one has been applied, so a
+// later rollback cannot use the wrong archive.
+func (s *Session) RestoreBackup(archivePath, confirm string) (*userbackup.RestoreResult, error) {
+	if err := userbackup.CheckConfirmation(confirm, s.cfg.Locale); err != nil {
+		return nil, err
+	}
+	if !s.restoreMu.TryLock() {
+		return nil, errors.New("another restore is already running")
+	}
+	defer s.restoreMu.Unlock()
+
+	s.mu.Lock()
+	phase := s.phase
+	applied := s.appliedAt != ""
+	s.mu.Unlock()
+	if applied {
+		return nil, errors.New("a repair has already changed the data; finish or roll back it before restoring a backup")
+	}
+	switch phase {
+	case PhaseInit, PhaseWaiting, PhaseReady, PhaseHealthy, PhaseFailed:
+	default:
+		return nil, errors.New("finish the current Doctor operation before restoring a backup")
+	}
+
+	userData := s.resolveUserData()
+	if userData == "" {
+		return nil, errors.New("the Cherry Studio user data directory could not be resolved")
+	}
+	logsDir := s.logsDir
+	if logsDir == "" {
+		logsDir = paths.Logs(s.cfg.Platform, s.cfg.Home, s.cfg.Env)
+	}
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Restoring the selected backup", "正在恢复所选备份")})
+	result, err := userbackup.Restore(userbackup.RestoreOptions{
+		ArchivePath:   archivePath,
+		UserData:      userData,
+		DBPath:        filepath.Join(userData, "Data", "cherrystudio.sqlite"),
+		BackupDir:     filepath.Join(s.cfg.SessionDir, "backup"),
+		Platform:      s.cfg.Platform,
+		Executable:    s.cfg.Executable,
+		LogsDir:       logsDir,
+		VerifySeconds: s.cfg.VerifySeconds,
+		SkipVerify:    s.cfg.SkipRelaunch,
+	})
+	if err != nil {
+		s.addActivity(Activity{Kind: "error", Summary: err.Error(), OK: false})
+		return nil, err
+	}
+	s.addActivity(Activity{Kind: "step", Summary: s.text("The backup was restored and Cherry Studio was verified", "备份已恢复，Cherry Studio 已通过启动验证"), OK: true})
+	return result, nil
+}
+
+func (s *Session) resolveUserData() string {
+	s.mu.Lock()
+	userData := s.userData
+	s.mu.Unlock()
+	if userData != "" {
+		return userData
+	}
+	resolved := paths.Locate(s.cfg.Platform, s.cfg.Home, s.cfg.Env, s.cfg.Executable, s.cfg.UserData)
+	if resolved.Selected != nil {
+		return resolved.Selected.Path
+	}
+	return ""
+}
 
 // AcknowledgeNotice records that the user started from the informed-use notice,
 // so later launches show it collapsed until the notice version changes.
@@ -1717,11 +1802,17 @@ func (s *Session) startRecovery(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	s.addActivity(Activity{Kind: "step", Summary: s.text("The previous database is back in place", "恢复前的数据库已放回原位"), OK: true})
+	if applied != nil && applied.Resources > 0 {
+		s.addActivity(Activity{Kind: "step", Summary: s.text(
+			fmt.Sprintf("Reversed %d file moves from the interrupted restore", applied.Resources),
+			fmt.Sprintf("已撤销中断恢复中的 %d 个文件移动", applied.Resources),
+		), OK: true})
+	}
 	s.addActivity(Activity{Kind: "step", Summary: s.text("The unfinished restore record is disabled", "未完成的恢复记录已停用"), OK: true})
 	s.mu.Lock()
 	s.summary = s.text(
-		"The previous database is back in place and the unfinished restore record is disabled. The downloaded backup archive is untouched, so the restore can be tried again later.",
-		"已放回恢复前的数据库，并停用了未完成的恢复记录。原来的备份包没有被改动，之后仍可以重新尝试恢复。",
+		"The previous database is back in place, the files the interrupted restore had already moved are back in their previous state, and the restore record is disabled. The downloaded backup archive is untouched, so the restore can be tried again later.",
+		"已放回恢复前的数据库，并把中断恢复已移动的文件恢复到之前的状态，同时停用了恢复记录。原来的备份包没有被改动，之后仍可以重新尝试恢复。",
 	)
 	s.mu.Unlock()
 
@@ -2549,7 +2640,13 @@ func (s *Session) Cleanup(keepBackup bool) error {
 		return errors.New("cleanup is available only after a succeeded repair")
 	}
 	backupPath := s.backup.Path
+	applied := s.recoveryApply
 	s.mu.Unlock()
+	if applied != nil {
+		if err := restore.DiscardStranded(applied); err != nil {
+			s.log("could not remove the quarantined restore staging: " + err.Error())
+		}
+	}
 	removed := cleanup.Session(cleanup.Options{SessionDir: s.cfg.SessionDir, KeepBackup: keepBackup, BackupPath: backupPath})
 	if len(removed) == 0 {
 		s.addActivity(Activity{Kind: "log", Summary: s.text("Nothing to remove", "没有需要清理的文件"), OK: true})

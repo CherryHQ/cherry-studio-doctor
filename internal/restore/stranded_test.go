@@ -226,8 +226,14 @@ func TestApplyStrandedRestoresAsideAndQuarantinesJournal(t *testing.T) {
 	if count := topicCount(t, e.livePath); count != 1 {
 		t.Fatalf("live database has %d rows, want the aside content", count)
 	}
-	if _, err := os.Stat(e.asidePath); err != nil {
+	if result.StagingQuarantine == "" {
+		t.Fatal("the staging tree must be quarantined")
+	}
+	if _, err := os.Stat(filepath.Join(result.StagingQuarantine, "aside", "cherrystudio.sqlite")); err != nil {
 		t.Fatalf("the aside database must be preserved: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(filepath.Dir(e.asidePath))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the staging tree must be moved out of app staging, err = %v", err)
 	}
 	if _, err := os.Stat(e.journalPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the active journal must be moved aside, err = %v", err)
@@ -334,5 +340,72 @@ func TestCopyWithSidecarsCopiesWalAndShm(t *testing.T) {
 		if string(got) != "data"+suffix {
 			t.Fatalf("copied %s = %q", suffix, got)
 		}
+	}
+}
+
+func TestApplyStrandedReversesAppliedFileResources(t *testing.T) {
+	e := newStrandedEnv(t)
+	e.seedAside(t)
+	staging := filepath.Join(e.userData, "restore-staging", e.restoreID)
+	addLive := filepath.Join(e.userData, "Data", "add.txt")
+	addStaging := filepath.Join(staging, "resources", "Data", "add.txt")
+	dirLive := filepath.Join(e.userData, "IndexedDB")
+	dirAside := filepath.Join(staging, "aside", "IndexedDB")
+	dirStaging := filepath.Join(staging, "resources", "IndexedDB")
+	for _, path := range []string{addLive, filepath.Join(dirLive, "new.txt"), filepath.Join(dirAside, "old.txt")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(filepath.Base(path)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	journal := e.writeJournal(t, func(doc map[string]any) {
+		doc["fileResources"] = []any{
+			map[string]any{"kind": "blob-add", "stagingPath": relativeTo(t, e.userData, addStaging), "livePath": relativeTo(t, e.userData, addLive)},
+			map[string]any{"kind": "overwrite", "stagingPath": relativeTo(t, e.userData, dirStaging), "livePath": relativeTo(t, e.userData, dirLive), "asidePath": relativeTo(t, e.userData, dirAside)},
+		}
+	})
+	plan := InspectStranded(e.userData, e.livePath)
+	if plan == nil || plan.Resources != 2 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	result, err := ApplyStranded(*plan)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if _, err := os.Stat(addLive); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the added file must be rolled back, err = %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dirLive, "old.txt")); err != nil || string(got) != "old.txt" {
+		t.Fatalf("the overwritten directory was not restored: %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dirLive, "new.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the new directory content must be moved aside, err = %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(result.StagingQuarantine, "resources", "Data", "add.txt")); err != nil || string(got) != "add.txt" {
+		t.Fatalf("the added file was not preserved in staging: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(result.StagingQuarantine, "resources", "IndexedDB", "new.txt")); err != nil || string(got) != "new.txt" {
+		t.Fatalf("the new directory was not preserved in staging: %q, %v", got, err)
+	}
+	if err := UndoStranded(*plan, result); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if got, err := os.ReadFile(addLive); err != nil || string(got) != "add.txt" {
+		t.Fatalf("undo did not reapply the added file: %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dirLive, "new.txt")); err != nil || string(got) != "new.txt" {
+		t.Fatalf("undo did not reapply the overwritten directory: %q, %v", got, err)
+	}
+	if _, err := os.Stat(dirStaging); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("undo left a copied staging directory, err = %v", err)
+	}
+	restored, err := os.ReadFile(e.journalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(restored) != string(journal) {
+		t.Fatal("undo did not restore the original journal")
 	}
 }

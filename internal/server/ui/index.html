@@ -27,6 +27,7 @@
             ⋯
           </button>
           <div class="menu-panel" id="menuPanel" hidden>
+            <button class="menu-item" id="backupButton" type="button" data-i18n="backupOpen">预览本机备份</button>
             <button class="menu-item" id="quitButton" type="button" data-i18n="quit">关闭 Doctor 服务</button>
           </div>
         </div>
@@ -54,6 +55,41 @@
       <ul class="notice-list" id="noticeList"></ul>
       <div class="notice-dialog-actions">
         <button class="button" id="noticeDismiss" type="button" data-i18n="noticeDismiss">知道了</button>
+      </div>
+    </dialog>
+
+    <dialog class="notice-dialog backup-dialog" id="backupDialog" aria-labelledby="backupDialogTitle">
+      <div class="notice-dialog-head">
+        <div>
+          <h2 id="backupDialogTitle" data-i18n="backupPreviewTitle">从备份恢复预览</h2>
+          <p class="notice-sub" data-i18n="backupSub">只读校验，不会修改数据</p>
+        </div>
+        <button class="notice-close" id="backupClose" type="button" aria-label="关闭">×</button>
+      </div>
+      <div class="backup-body">
+        <p class="backup-intro" data-i18n="backupIntro">
+          选择一个 Cherry Studio 备份 ZIP，Doctor 会检查格式、数据库完整性和迁移链，并显示恢复会覆盖的内容。
+        </p>
+        <div class="backup-dir">
+          <span data-i18n="backupDirectory">本地备份目录</span>
+          <code id="backupDirValue">—</code>
+        </div>
+        <div class="backup-list" id="backupList"></div>
+        <div class="backup-manual">
+          <input
+            id="backupPath"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            data-i18n-placeholder="backupPathPlaceholder"
+            placeholder="备份 ZIP 的完整路径" />
+          <button class="button small" id="backupInspect" type="button" data-i18n="backupInspect">校验并预览</button>
+        </div>
+        <p class="backup-note" data-i18n="backupReadOnly">只读预览：尚未修改任何数据。</p>
+        <div class="backup-result" id="backupResult"></div>
+      </div>
+      <div class="notice-dialog-actions">
+        <button class="button secondary" id="backupDismiss" type="button" data-i18n="backupClose">关闭</button>
       </div>
     </dialog>
 

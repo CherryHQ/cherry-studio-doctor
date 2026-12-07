@@ -12,6 +12,27 @@ Cherry Studio 启动失败时，错误对话框会提供 **运行 Doctor**。选
 cherry-studio-doctor --user-data "<用户数据目录>" --executable "<Cherry Studio 可执行文件>" --locale zh --open
 ```
 
+## 预览并恢复备份
+
+即使应用无法启动，也可以检查和恢复已有的 Cherry Studio 备份。在起始页选择 **预览本机备份**（菜单中也有同一入口），或直接运行：
+
+```sh
+cherry-studio-doctor inspect --list-backups
+cherry-studio-doctor inspect --backup-file "/备份文件完整路径/cherry-studio.backup.zip"
+```
+
+Doctor 会列出你在应用中配置的本地备份目录里的 ZIP，也接受其他任意 ZIP 路径。它会校验归档结构、数据库完整性和迁移链是否匹配已安装的应用，并显示恢复会覆盖的会话、消息和当前数据。预览是只读的：只会把备份中的数据库复制到私有临时目录检查，不会修改备份文件或用户数据目录中的任何文件。
+
+通过预览的备份可以在同一对话框里恢复，也可以使用 `restore` 模式。恢复前必须退出 Cherry Studio，并键入 `恢复`（英文为 `RESTORE`）确认；**风险由你自担。** Doctor 会先保存一份原始恢复归档，再替换数据库、缓存、IndexedDB、Local Storage 和备份中的 `Data` 条目，同时保留备份里没有的现有文件。`quick_check` 必须通过，Doctor 还会启动 Cherry Studio 确认。任何一步失败都会把所有已替换的路径放回原位，并在结果中给出恢复归档位置。
+
+```sh
+cherry-studio-doctor restore --backup-file "/备份文件完整路径/cherry-studio.backup.zip" --accept-risk 恢复
+```
+
+## 恢复中断导致数据库被搁置时
+
+恢复在最后替换阶段中断时，旧数据库可能被留在原位置旁边，而活动数据库缺失，Cherry Studio 因此无法启动。Doctor 会撤销该恢复已经完成的文件移动，把旧数据库放回原位，并把未完成的恢复记录与暂存目录移到一旁。`quick_check` 必须通过，Doctor 还会启动 Cherry Studio 确认。失败或取消时会回到搁置状态，可以重新尝试恢复。这个过程不需要模型。
+
 ## 执行过程
 
 1. Doctor 会定位你的 Cherry Studio 数据，检查数据库、日志与还原状态。这一步不会修改任何内容。如果 Cherry Studio 已经能正常启动（应用正在运行，或短暂重启探测保持健康），Doctor 会在这里停止，不修改你的数据。
@@ -57,3 +78,4 @@ Doctor 只在 Cherry Studio 退出后运行，并且独占数据库，所以仍�
 - 仅验证使用 API Key 且支持工具调用的 OpenAI 兼容服务商。本版本不支持 OAuth、IAM、仅 Anthropic、仅 Gemini 以及 Cherry 托管服务商。
 - 智能体没有 shell。如果某项修复需要工具集无法表达的命令，它会停止并说明缺少什么。
 - 修复效果取决于模型判断与备份范围。备份范围之外新建的文件不会被还原。
+- 直接恢复会保留备份中没有的现有 `Data` 条目，也不会重写迁移记录；迁移链与已安装应用不匹配的备份会在预览阶段被阻断。

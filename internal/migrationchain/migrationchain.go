@@ -385,6 +385,20 @@ func compare(expected, live schema) []string {
 	return missing
 }
 
+// MissingObjects lists live objects the bundled chain expects but the
+// database does not have. It is the read-only half of Contains.
+func MissingObjects(db *sql.DB, entries []Entry) ([]string, error) {
+	expected, err := replay(entries)
+	if err != nil {
+		return nil, err
+	}
+	live, err := loadSchema(db)
+	if err != nil {
+		return nil, err
+	}
+	return compare(expected, live), nil
+}
+
 // ContainsSnapshot compares the bundled chain with a read-only snapshot.
 func ContainsSnapshot(dbPath string, entries []Entry) (bool, []string, error) {
 	handle, err := sqlitex.OpenSnapshot(dbPath)

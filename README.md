@@ -9,9 +9,10 @@ The Cherry Studio app ships prebuilt binaries from this repository's [Releases](
 ## Layout
 
 ```
-main.go               serve (default) | run
+main.go               serve (default) | run | inspect
 internal/
   preflight/          user data discovery, diagnosis, fingerprints
+  userbackup/         Cherry Studio backup ZIP validation, preview, and restore
   occupancy/          database-holder detection and process cleanup
   fileperm/           database file permission detection and repair
   sqliterepair/       deterministic rollback-journal and WAL recovery
@@ -31,7 +32,7 @@ docs/                 bilingual repair guide
 
 1. Locates the user data directory (flag, portable install, `~/.cherrystudio/boot-config.json`, platform default) and the SQLite database.
 2. Runs a read-only preflight: `quick_check`, migration table, restore journal, fatal log entries, writability, free space.
-3. Checks whether Cherry Studio already starts. A running app is accepted as-is; a closed app is launched once and must stay alive through a short probe window without new fatal log entries. A working installation ends `healthy` before any model call, backup, or repair; the UI can still continue on request. If a leftover process still holds the database, Doctor offers a model-free cleanup that asks it to exit, verifies the lock is released, and never touches the database file. If the database files themselves are read-only (a restored copy, a chmod, or a locked flag), Doctor offers a model-free permission repair that clears only the read-only state, records the original permissions for rollback, and leaves the contents untouched. If an unfinished rollback journal or a leftover WAL blocks the database, Doctor offers a model-free recovery under the same confirmation: it snapshots the database files byte-for-byte, lets SQLite roll back the journal or replay and checkpoint the WAL, requires `quick_check` to pass, and restores the exact bytes if any step fails. If the migration ledger diverges from the chain bundled with the installed app, Doctor verifies that the live schema already contains every object that chain creates and, when it does, offers a model-free rewrite of only the ledger rows, restoring them on failure; an unverifiable divergence is reported instead. Jobs still marked running from a dead session are cancelled in the same model-free, backup-first way.
+3. Checks whether Cherry Studio already starts. A running app is accepted as-is; a closed app is launched once and must stay alive through a short probe window without new fatal log entries. A working installation ends `healthy` before any model call, backup, or repair; the UI can still continue on request. If a leftover process still holds the database, Doctor offers a model-free cleanup that asks it to exit, verifies the lock is released, and never touches the database file. If the database files themselves are read-only (a restored copy, a chmod, or a locked flag), Doctor offers a model-free permission repair that clears only the read-only state, records the original permissions for rollback, and leaves the contents untouched. If an unfinished rollback journal or a leftover WAL blocks the database, Doctor offers a model-free recovery under the same confirmation: it snapshots the database files byte-for-byte, lets SQLite roll back the journal or replay and checkpoint the WAL, requires `quick_check` to pass, and restores the exact bytes if any step fails. If the migration ledger diverges from the chain bundled with the installed app, Doctor verifies that the live schema already contains every object that chain creates and, when it does, offers a model-free rewrite of only the ledger rows, restoring them on failure; an unverifiable divergence is reported instead. An interrupted restore that stranded the previous database is recovered by reversing the file moves it had already made, copying the previous database back, and quarantining the unfinished journal and staging tree. Jobs still marked running from a dead session are cancelled in the same model-free, backup-first way.
 4. Reads enabled providers, API keys, models, and endpoint overrides from the database; resolves missing base URLs from the embedded provider registry and ranks candidates.
 5. Validates the selected model by forcing a `report_ready` tool call, trying a bounded candidate chain. A model that cannot call tools is unusable for repair.
 6. Creates a verified archive before anything changes (`full`, `db`, or `minimal`; the journal recovery archives the database files byte-for-byte), records its SHA-256 in a ledger, and waits for the typed risk confirmation.
@@ -39,6 +40,20 @@ docs/                 bilingual repair guide
 8. Relaunches Cherry Studio and requires it to stay alive without new fatal log entries. On failure, restores the backup (or a quarantine copy when the live database changed since preflight) and marks the ledger `rolled_back`.
 
 There is no shell tool and nothing is downloaded at repair time.
+
+## Backup preview and restore
+
+When Cherry Studio cannot start, its own backup ZIP can be checked and restored even without the app. `inspect` mode, or **Preview local backups** in the UI, validates the archive layout, database integrity, and migration chain against the installed app, and shows the sessions, messages, and current data a restore would replace. The preview extracts only `Data/cherrystudio.sqlite` to a private temporary directory and removes it; it never writes to the archive, the live database, or the user data directory.
+
+`restore` mode, or the confirmation field in the preview dialog, replaces the live data after the same validation. It requires Cherry Studio to be closed and a typed `RESTORE` (or `恢复`) acknowledgement. Doctor first creates a raw recovery archive, then swaps the database, `cache.json`, `IndexedDB`, `Local Storage`, and the backed-up `Data` entries into place, keeps entries the backup does not contain, requires `quick_check` to pass, and starts Cherry Studio to confirm. Any failure puts every replaced path back and reports the recovery archive.
+
+```sh
+cherry-studio-doctor inspect --list-backups
+cherry-studio-doctor inspect --backup-file "/path/to/cherry-studio.20261207120000.host.darwin.zip"
+cherry-studio-doctor restore --backup-file "/path/to/cherry-studio.20261207120000.host.darwin.zip" --accept-risk RESTORE
+```
+
+Discovery reads `data.backup.local.dir` from the live preference table.
 
 ## Build
 

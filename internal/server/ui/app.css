@@ -640,6 +640,270 @@ button:disabled {
   padding: 0 24px 22px;
 }
 
+.backup-dialog {
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(88vh, 840px);
+}
+
+.backup-body {
+  display: grid;
+  gap: 14px;
+  padding: 18px 24px 6px;
+}
+
+.backup-intro {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.backup-dir {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.backup-dir code {
+  overflow: hidden;
+  color: var(--foreground);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backup-list {
+  display: grid;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.backup-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.backup-item:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+}
+
+.backup-name {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 540;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backup-meta {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.backup-manual {
+  display: flex;
+  gap: 8px;
+}
+
+.backup-manual input {
+  flex: 1;
+  min-width: 0;
+}
+
+.backup-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.backup-loading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.backup-loading.fail {
+  border-color: rgba(239, 68, 68, 0.35);
+  color: var(--danger, #ef4444);
+}
+
+.backup-report {
+  display: grid;
+  gap: 14px;
+}
+
+.backup-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.backup-verdict-icon {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+}
+
+.backup-verdict-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.backup-verdict.ok .backup-verdict-icon {
+  background: rgba(34, 197, 94, 0.14);
+  color: #22c55e;
+}
+
+.backup-verdict.fail .backup-verdict-icon {
+  background: rgba(239, 68, 68, 0.14);
+  color: #ef4444;
+}
+
+.backup-verdict strong {
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.backup-verdict p {
+  overflow-wrap: anywhere;
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.backup-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.backup-fact {
+  display: grid;
+  flex: 1 1 150px;
+  gap: 3px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.backup-fact.wide {
+  flex-basis: 100%;
+}
+
+.backup-fact span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.backup-fact strong {
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  font-weight: 540;
+}
+
+.backup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.backup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11.5px;
+}
+
+.backup-chip.ok {
+  border-color: rgba(34, 197, 94, 0.35);
+}
+
+.backup-chip.miss {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.backup-chip-name {
+  font-weight: 540;
+}
+
+.backup-chip-meta {
+  color: var(--muted);
+}
+
+.backup-section {
+  display: grid;
+  gap: 8px;
+}
+
+.backup-current-path {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.backup-risk {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  border-radius: 9px;
+  background: rgba(239, 68, 68, 0.06);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.backup-restore .hint {
+  min-height: 16px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.backup-loading strong {
+  font-weight: 560;
+}
+
+
 .actions {
   display: flex;
   align-items: center;

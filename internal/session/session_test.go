@@ -474,6 +474,15 @@ func (e *env) strandedJournalPath() string {
 	return filepath.Join(e.userData, "Data", "restore-journal.json")
 }
 
+func (e *env) strandedQuarantinedAside(t *testing.T) string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(e.userData, ".doctor-restore", "stranded-*", strandedRestoreID, "aside", "cherrystudio.sqlite"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("quarantined aside = %v, err = %v", matches, err)
+	}
+	return matches[0]
+}
+
 // strandedSessionEnv parks the seeded live database aside and writes the journal
 // the app leaves behind when a restore promotion is interrupted: exactly the
 // shape Cherry Studio refuses to boot on.
@@ -608,8 +617,11 @@ func TestStartRecoversStrandedDatabaseWithoutModel(t *testing.T) {
 	if providerCount(t, e.databasePath()) != 1 {
 		t.Fatal("the previous database was not restored into the live slot")
 	}
-	if _, err := os.Stat(e.strandedAsidePath()); err != nil {
+	if _, err := os.Stat(e.strandedQuarantinedAside(t)); err != nil {
 		t.Fatalf("the aside database must be preserved: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.userData, "restore-staging", strandedRestoreID)); !os.IsNotExist(err) {
+		t.Fatalf("the staging tree must be moved out of app staging, err = %v", err)
 	}
 	if _, err := os.Stat(e.strandedJournalPath()); !os.IsNotExist(err) {
 		t.Fatalf("the active journal must be moved aside, err = %v", err)

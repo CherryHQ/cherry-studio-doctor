@@ -12,6 +12,27 @@ If the dialog is not available, run the bundled binary with the same paths:
 cherry-studio-doctor --user-data "<user data dir>" --executable "<Cherry Studio executable>" --locale en --open
 ```
 
+## Preview and restore a backup
+
+An existing Cherry Studio backup can be checked and restored even while the app cannot start. Choose **Preview local backups** on the start screen (the same entry is in the menu), or run:
+
+```sh
+cherry-studio-doctor inspect --list-backups
+cherry-studio-doctor inspect --backup-file "/path/to/cherry-studio.backup.zip"
+```
+
+Doctor lists the ZIPs in your configured local backup directory and accepts any other ZIP path. It validates the archive layout, database integrity, and migration chain against the installed app, and shows the sessions, messages, and current data a restore would replace. The preview is read-only: only the backup database is copied to a private temporary directory for inspection, and no file in the archive or your data directory is modified.
+
+A backup that passes the preview can be restored from the same dialog, or with `restore` mode. Cherry Studio must be closed and you must type `RESTORE` (or `恢复` in Chinese) to confirm; **you carry the risk.** Doctor first stores a raw recovery archive, then replaces the database, cache, IndexedDB, Local Storage, and the backed-up `Data` entries while keeping files the backup does not contain. `quick_check` must pass, and Doctor starts Cherry Studio to confirm. If any step fails, every replaced path is put back and the result names the recovery archive.
+
+```sh
+cherry-studio-doctor restore --backup-file "/path/to/cherry-studio.backup.zip" --accept-risk RESTORE
+```
+
+## When an interrupted restore left the database stranded
+
+A restore interrupted during its final swap can leave the previous database beside the live location and the live database missing, so Cherry Studio refuses to start. Doctor reverses the file moves that restore had already made, copies the previous database back, and sets the unfinished journal and its staging tree aside. `quick_check` must pass and Doctor starts Cherry Studio to confirm. On failure or cancellation the stranded state is restored, so the recovery can be retried. No model is used.
+
 ## What happens
 
 1. Doctor finds your Cherry Studio data and checks the database, logs, and restore state without changing anything. If Cherry Studio already starts (it is running, or a short relaunch probe stays healthy), it stops here and leaves your data untouched.
@@ -57,3 +78,4 @@ Doctor only runs after Cherry Studio has exited and holds the database itself, s
 - Only OpenAI-compatible providers with an API key and tool calling are validated. OAuth, IAM, Anthropic-only, Gemini-only, and Cherry-managed providers are not supported in this version.
 - The agent has no shell. If a repair needs commands the tool set does not express, it stops and reports what is missing.
 - Repairs are limited by the model's judgment and by the backup scope. Files created outside the backed-up scope are not restored.
+- A direct restore keeps live `Data` entries that are absent from the backup. It does not rewrite the migration ledger; a backup whose chain does not match the installed app is blocked by the preview.

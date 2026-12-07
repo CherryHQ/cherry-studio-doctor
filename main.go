@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/server"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/session"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/userbackup"
 )
 
 var version = "0.1.0"
@@ -34,6 +36,8 @@ type options struct {
 	bootSeconds   int
 	parentPID     int
 	reason        string
+	backupFile    string
+	listBackups   bool
 	skipBootCheck bool
 	skipRelaunch  bool
 	keepBackup    bool
@@ -79,11 +83,17 @@ func run(args []string) error {
 	if !ok {
 		mode = model.BackupDB
 	}
+	if opts.mode == "inspect" || opts.listBackups {
+		return runInspect(opts, home, platform)
+	}
 	if opts.workDir == "" {
 		opts.workDir = filepath.Join(home, ".cherrystudio", "doctor", model.Stamp())
 	}
 	if err := os.MkdirAll(opts.workDir, 0o700); err != nil {
 		return err
+	}
+	if opts.mode == "restore" {
+		return runRestore(opts, home, platform)
 	}
 
 	if opts.parentPID > 0 {
@@ -145,6 +155,8 @@ func parse(args []string) (options, error) {
 	set.IntVar(&opts.bootSeconds, "boot-check-seconds", 12, "startup probe window for a closed app; 0 disables the check")
 	set.IntVar(&opts.parentPID, "parent-pid", 0, "wait for this process to exit before touching the database")
 	set.StringVar(&opts.reason, "reason", "", "startup failure reported by Cherry Studio, shown on the first screen")
+	set.StringVar(&opts.backupFile, "backup-file", "", "inspect this Cherry Studio backup ZIP without restoring it")
+	set.BoolVar(&opts.listBackups, "list-backups", false, "list backups in the configured local backup directory")
 	set.BoolVar(&opts.skipBootCheck, "skip-boot-check", false, "skip the startup probe (launched from a startup failure)")
 	set.BoolVar(&opts.skipRelaunch, "skip-relaunch", false, "do not relaunch Cherry Studio during verification")
 	set.BoolVar(&opts.keepBackup, "keep-backup", false, "keep the backup archive after cleanup")
@@ -158,6 +170,161 @@ func parse(args []string) (options, error) {
 		return opts, err
 	}
 	return opts, nil
+}
+
+func runRestore(opts options, home string, platform paths.Platform) error {
+	if opts.backupFile == "" {
+		return errors.New("--backup-file is required in restore mode")
+	}
+	if err := userbackup.CheckConfirmation(opts.acceptRisk, opts.locale); err != nil {
+		return err
+	}
+	resolved := paths.Locate(platform, home, envMap(), opts.executable, opts.userData)
+	if resolved.Selected == nil {
+		return errors.New("the Cherry Studio user data directory could not be resolved")
+	}
+	userData := resolved.Selected.Path
+	result, err := userbackup.Restore(userbackup.RestoreOptions{
+		ArchivePath:   opts.backupFile,
+		UserData:      userData,
+		DBPath:        filepath.Join(userData, "Data", "cherrystudio.sqlite"),
+		BackupDir:     filepath.Join(opts.workDir, "backup"),
+		Platform:      platform,
+		Executable:    opts.executable,
+		LogsDir:       paths.Logs(platform, home, envMap()),
+		VerifySeconds: opts.verifySeconds,
+		SkipVerify:    opts.skipRelaunch || opts.verifySeconds <= 0,
+	})
+	if err != nil {
+		return err
+	}
+	if opts.json {
+		data, _ := json.MarshalIndent(result, "", "  ")
+		fmt.Println(string(data))
+		return nil
+	}
+	fmt.Printf("Restored %s\n", result.ArchivePath)
+	for _, name := range result.Restored {
+		fmt.Printf("  replaced %s\n", name)
+	}
+	fmt.Printf("Recovery archive: %s\n", result.Backup.Path)
+	fmt.Println(result.Boot)
+	return nil
+}
+
+func runInspect(opts options, home string, platform paths.Platform) error {
+	resolved := paths.Locate(platform, home, envMap(), opts.executable, opts.userData)
+	userData := ""
+	if resolved.Selected != nil {
+		userData = resolved.Selected.Path
+	}
+	if opts.listBackups || opts.backupFile == "" {
+		printDiscovery(userbackup.Discover(userData), opts.json)
+		if opts.backupFile == "" {
+			return nil
+		}
+	}
+	report, err := userbackup.Inspect(opts.backupFile, userbackup.Options{
+		UserData:   userData,
+		Platform:   platform,
+		Executable: opts.executable,
+	})
+	if err != nil {
+		return err
+	}
+	if opts.json {
+		data, _ := json.MarshalIndent(report, "", "  ")
+		fmt.Println(string(data))
+		return nil
+	}
+	printBackupReport(report)
+	return nil
+}
+
+func printDiscovery(discovery userbackup.Discovery, asJSON bool) {
+	if asJSON {
+		data, _ := json.MarshalIndent(discovery, "", "  ")
+		fmt.Println(string(data))
+		return
+	}
+	if discovery.Directory != "" {
+		fmt.Printf("Local backup directory: %s\n", discovery.Directory)
+	}
+	for _, file := range discovery.Files {
+		fmt.Printf("  %s  %s  %s\n", file.Modified, formatBytes(file.Size), file.Path)
+	}
+	if discovery.Error != "" {
+		fmt.Printf("  %s\n", discovery.Error)
+	}
+	if len(discovery.Files) == 0 && discovery.Error == "" {
+		fmt.Println("  No backup ZIP files found.")
+	}
+	fmt.Println("Use --backup-file <path> to validate and preview one backup.")
+}
+
+func printBackupReport(report *userbackup.Report) {
+	fmt.Printf("Backup: %s\n", report.Path)
+	fmt.Printf("Archive: %s, modified %s\n", formatBytes(report.FileSize), report.Modified)
+	if report.Metadata != nil {
+		metadata := report.Metadata
+		fmt.Printf("Format: v%d %s, Cherry Studio %s (%s/%s)\n", metadata.Version, report.Format, metadata.AppVersion, metadata.Platform, metadata.Arch)
+		if metadata.Timestamp > 0 {
+			fmt.Printf("Created: %s\n", time.UnixMilli(metadata.Timestamp).UTC().Format(time.RFC3339))
+		}
+	}
+	fmt.Printf("Entries: %d, uncompressed %s\n", report.Entries, formatBytes(report.Uncompressed))
+	for _, resource := range report.Resources {
+		if resource.Present {
+			fmt.Printf("  %-14s %d entries, %s\n", resource.Name, resource.Entries, formatBytes(resource.Bytes))
+		} else {
+			fmt.Printf("  %-14s missing\n", resource.Name)
+		}
+	}
+	if report.Database != nil {
+		fmt.Printf("Database: %s, quick_check %s, migrations %d\n", formatBytes(report.Database.Size), report.Database.QuickCheck, report.Database.Migrations)
+		if report.Database.Chain.Checked {
+			fmt.Printf("  chain: %s (%d/%d applied)\n", report.Database.Chain.Status, report.Database.Chain.Applied, report.Database.Chain.Bundled)
+		} else {
+			fmt.Printf("  chain: not compared (%s)\n", report.Database.Chain.Detail)
+		}
+		if report.Database.Topics != nil {
+			fmt.Printf("  topics: %d, messages: %d\n", *report.Database.Topics, valueOrZero(report.Database.Messages))
+		}
+	}
+	if report.Current != nil && report.Current.Exists {
+		fmt.Printf("Current database: %s, modified %s\n", formatBytes(report.Current.Size), report.Current.Modified)
+	}
+	for _, finding := range report.Blockers {
+		fmt.Printf("  [blocked] %s: %s\n", finding.Category, finding.Summary)
+	}
+	for _, finding := range report.Warnings {
+		fmt.Printf("  [%s] %s: %s\n", finding.Severity, finding.Category, finding.Summary)
+	}
+	if report.Restorable {
+		fmt.Println("Preview: ready to restore.")
+	} else {
+		fmt.Println("Preview: this backup cannot be restored as-is.")
+	}
+}
+
+func valueOrZero(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func formatBytes(value int64) string {
+	const unit = 1024
+	if value < unit {
+		return fmt.Sprintf("%d B", value)
+	}
+	div, exp := int64(unit), 0
+	for n := value / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(value)/float64(div), "KMGTPE"[exp])
 }
 
 func serve(current *session.Session, opts options) error {
@@ -363,11 +530,13 @@ func usage() {
 	fmt.Printf(`Cherry Studio Doctor %s
 
 Usage:
-  cherry-studio-doctor [serve|run] [flags]
+  cherry-studio-doctor [serve|run|inspect] [flags]
 
 Modes:
-  serve   Start the loopback repair UI (default)
-  run     Run diagnosis and repair without the HTTP UI
+  serve    Start the loopback repair UI (default)
+  run      Run diagnosis and repair without the HTTP UI
+  inspect  List local backups or validate and preview one backup ZIP
+  restore  Replace the live data with a validated backup ZIP
 
 Flags:
   --user-data <dir>       Override the user data directory
@@ -380,6 +549,9 @@ Flags:
   --boot-check-seconds <n>  Startup probe window for a closed app (default 12, 0 disables)
   --parent-pid <pid>      Wait for this process to exit before opening the database
   --reason <text>         Startup failure to show on the first screen
+  --backup-file <path>    Backup ZIP to preview, or to restore in restore mode
+  --accept-risk <phrase>  In restore mode: "恢复" or "RESTORE"
+  --list-backups          List ZIP files in the configured local backup directory
   --skip-boot-check       Skip the startup probe (launched from a startup failure)
   --skip-relaunch         Do not relaunch the app during verification
   --keep-backup           Keep the backup after cleanup

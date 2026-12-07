@@ -46,6 +46,56 @@
       healthyTitle: 'Cherry Studio 可以正常启动',
       healthyDesc: '启动检查已通过，没有发现需要修复的启动问题。',
       healthyContinue: '仍然检查并修复',
+      backupOpen: '预览本机备份',
+      backupPreviewTitle: '从备份恢复预览',
+      backupSub: '先只读校验，恢复前需要确认',
+      backupIntro:
+        '选择一个 Cherry Studio 备份 ZIP，Doctor 会检查格式、数据库完整性和迁移链，并显示恢复会覆盖的内容。',
+      backupDirectory: '本地备份目录',
+      backupNotConfigured: '未配置或无法读取',
+      backupNoFiles: '配置的目录中没有备份 ZIP。你可以在下面输入任意备份文件的完整路径。',
+      backupPathPlaceholder: '备份 ZIP 的完整路径',
+      backupInspect: '校验并预览',
+      backupClose: '关闭',
+      backupReading: '正在校验备份…',
+      backupReady: '这个备份通过了只读校验，可以继续恢复。',
+      backupBlocked: '这个备份不能直接恢复。',
+      backupReadOnly: '只读预览：尚未修改任何数据。',
+      backupNext: '恢复执行会先创建恢复前归档，失败时自动还原。',
+      backupFormat: '备份格式',
+      backupCreated: '创建时间',
+      backupEntries: '条目',
+      backupUncompressed: '解压后',
+      backupDatabase: '数据库',
+      backupChain: '迁移链',
+      backupMigrations: '迁移记录',
+      backupTopics: '会话',
+      backupMessages: '消息',
+      backupCurrent: '当前数据',
+      backupWarnings: '提示',
+      backupBlockers: '阻断项',
+      backupNoPath: '请输入备份文件的完整路径',
+      backupFailed: '无法读取备份',
+      backupQuickCheck: '快速检查',
+      backupFileSize: '文件大小',
+      backupModified: '修改时间',
+      backupChainUnchecked: '未比较',
+      backupFull: '完整备份',
+      backupSlim: '精简备份',
+      backupNoDatabase: '备份中没有数据库',
+      backupRestoreTitle: '恢复这个备份',
+      backupRestoreWarning:
+        '恢复会替换当前数据库、缓存、IndexedDB 和 Local Storage。Doctor 会先创建恢复前归档；数据库完整性检查或启动验证失败时会自动还原。风险由你自担。',
+      backupRestorePhrase: '输入“恢复”以确认',
+      backupRestoreButton: '恢复并验证启动',
+      backupRestoring: '正在恢复并验证启动…',
+      backupRestored: '恢复完成，Cherry Studio 已通过启动验证。',
+      backupRestoreSkipped: '恢复完成；启动验证未启用。',
+      backupRestoreFailed: '恢复失败',
+      backupRestoreRolledBack: '已还原到恢复前的数据。',
+      backupRestoreArchive: '恢复前归档',
+      backupRestoreReplaced: '已替换',
+      backupRestoreMismatch: '确认文字不匹配',
       findingsTitle: '诊断结果',
       findingsDesc: '以下问题来自数据库、恢复日志与近期错误日志的只读检查。',
       noFindings: '没有发现明显问题。',
@@ -247,6 +297,19 @@
         'logs-fatal': '日志中的致命错误',
         'data-unwritable': '数据目录不可写',
         'disk-space': '磁盘空间不足',
+        'backup-metadata': '备份元数据无效',
+        'backup-version': '备份格式不支持',
+        'backup-resource': '备份资源不完整',
+        'backup-database': '备份数据库不可用',
+        'backup-integrity': '备份数据库完整性检查',
+        'backup-migrations': '备份迁移记录',
+        'backup-chain': '备份迁移链',
+        'backup-schema': '备份结构检查',
+        'backup-platform': '跨平台恢复',
+        'backup-age': '备份时间',
+        'backup-journal': '备份中的恢复日志',
+        'backup-sidecar': '备份中的数据库旁文件',
+        'backup-paths': '备份中的异常路径',
         'no-issues': '未发现明显问题'
       },
       phases: {
@@ -315,6 +378,56 @@
       healthyTitle: 'Cherry Studio starts normally',
       healthyDesc: 'The startup check passed and found no startup problem to repair.',
       healthyContinue: 'Check and repair anyway',
+      backupOpen: 'Preview local backups',
+      backupPreviewTitle: 'Backup restore preview',
+      backupSub: 'Validated first; restoring needs confirmation',
+      backupIntro:
+        'Choose a Cherry Studio backup ZIP. Doctor checks its format, database integrity, and migration chain, and shows what a restore would replace.',
+      backupDirectory: 'Local backup directory',
+      backupNotConfigured: 'Not configured or unreadable',
+      backupNoFiles: 'No backup ZIP files were found in the configured directory. You can enter the full path of any backup below.',
+      backupPathPlaceholder: 'Full path to a backup ZIP',
+      backupInspect: 'Validate and preview',
+      backupClose: 'Close',
+      backupReading: 'Validating backup…',
+      backupReady: 'This backup passed the read-only checks and can be restored.',
+      backupBlocked: 'This backup cannot be restored as-is.',
+      backupReadOnly: 'Read-only preview: nothing has been changed.',
+      backupNext: 'Restoring creates a recovery archive first and puts the previous data back on failure.',
+      backupFormat: 'Backup format',
+      backupCreated: 'Created',
+      backupEntries: 'Entries',
+      backupUncompressed: 'Uncompressed',
+      backupDatabase: 'Database',
+      backupChain: 'Migration chain',
+      backupMigrations: 'Migrations',
+      backupTopics: 'Topics',
+      backupMessages: 'Messages',
+      backupCurrent: 'Current data',
+      backupWarnings: 'Notes',
+      backupBlockers: 'Blockers',
+      backupNoPath: 'Enter the full path of a backup file',
+      backupFailed: 'Could not read the backup',
+      backupQuickCheck: 'Quick check',
+      backupFileSize: 'File size',
+      backupModified: 'Modified',
+      backupChainUnchecked: 'Not compared',
+      backupFull: 'Full backup',
+      backupSlim: 'Slim backup',
+      backupNoDatabase: 'The backup has no database',
+      backupRestoreTitle: 'Restore this backup',
+      backupRestoreWarning:
+        'Restoring replaces the current database, cache, IndexedDB, and Local Storage. Doctor creates a recovery archive first and puts the previous data back if the integrity check or startup verification fails. You carry the risk.',
+      backupRestorePhrase: 'Type RESTORE to confirm',
+      backupRestoreButton: 'Restore and verify startup',
+      backupRestoring: 'Restoring and verifying startup…',
+      backupRestored: 'Restore complete. Cherry Studio stayed running.',
+      backupRestoreSkipped: 'Restore complete. Startup verification was disabled.',
+      backupRestoreFailed: 'Restore failed',
+      backupRestoreRolledBack: 'The previous data was put back.',
+      backupRestoreArchive: 'Recovery archive',
+      backupRestoreReplaced: 'Replaced',
+      backupRestoreMismatch: 'The confirmation text does not match',
       findingsTitle: 'Findings',
       findingsDesc: 'Read-only checks against the database, restore journal, and recent error logs.',
       noFindings: 'No obvious problems were found.',
@@ -525,6 +638,19 @@
         'logs-fatal': 'Fatal error in logs',
         'data-unwritable': 'Data directory is not writable',
         'disk-space': 'Low disk space',
+        'backup-metadata': 'Invalid backup metadata',
+        'backup-version': 'Unsupported backup format',
+        'backup-resource': 'Incomplete backup resources',
+        'backup-database': 'Backup database unavailable',
+        'backup-integrity': 'Backup database integrity',
+        'backup-migrations': 'Backup migration records',
+        'backup-chain': 'Backup migration chain',
+        'backup-schema': 'Backup schema check',
+        'backup-platform': 'Cross-platform restore',
+        'backup-age': 'Backup age',
+        'backup-journal': 'Restore journal in backup',
+        'backup-sidecar': 'Database sidecars in backup',
+        'backup-paths': 'Unsafe paths in backup',
         'no-issues': 'No obvious problems'
       },
       phases: {
@@ -582,6 +708,7 @@
   let viewStep = null
   let lastPhase = ''
   let shuttingDown = false
+  let backupBusy = false
 
   const el = (id) => document.getElementById(id)
   const t = (key) => (I18N[locale] && I18N[locale][key]) || I18N.en[key] || key
@@ -649,6 +776,9 @@
     document.querySelectorAll('[data-i18n]').forEach((node) => {
       node.textContent = t(node.dataset.i18n)
     })
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((node) => {
+      node.setAttribute('placeholder', t(node.dataset.i18nPlaceholder))
+    })
     document.querySelectorAll('[data-locale]').forEach((node) => {
       node.classList.toggle('active', node.dataset.locale === locale)
     })
@@ -657,11 +787,17 @@
     el('menuButton').setAttribute('title', t('menu'))
     const noticeClose = el('noticeClose')
     if (noticeClose) noticeClose.setAttribute('aria-label', t('noticeClose'))
+    const backupClose = el('backupClose')
+    if (backupClose) backupClose.setAttribute('aria-label', t('backupClose'))
     fillNotice()
   }
 
   function phrase() {
     return locale === 'zh' ? '修复' : 'repair'
+  }
+
+  function restorePhrase() {
+    return locale === 'zh' ? '恢复' : 'RESTORE'
   }
 
   function phaseOf(snapshot) {
@@ -856,6 +992,7 @@
           ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}
           ${esc(t('start'))}
         </button>
+        <button class="button secondary" type="button" data-open-backup>${esc(t('backupOpen'))}</button>
       </div>
     </section>`
   }
@@ -1505,9 +1642,206 @@
     </section>`
   }
 
+  function backupFact(label, value) {
+    return `<div class="backup-fact"><span>${esc(label)}</span><strong>${esc(value || '—')}</strong></div>`
+  }
+
+  function backupChainText(chain) {
+    if (!chain || !chain.checked) return t('backupChainUnchecked')
+    return `${chain.status} · ${chain.applied}/${chain.bundled}`
+  }
+
+  function backupResourceChips(resources) {
+    return (resources || [])
+      .map((resource) => {
+        const meta = resource.present
+          ? [resource.entries ? String(resource.entries) : '', formatBytes(resource.bytes)].filter(Boolean).join(' · ')
+          : '—'
+        return `<span class="backup-chip ${resource.present ? 'ok' : 'miss'}">
+          <span class="backup-chip-name">${esc(resource.name)}</span>
+          <span class="backup-chip-meta">${esc(meta)}</span>
+        </span>`
+      })
+      .join('')
+  }
+
+  function backupReportMarkup(report) {
+    const blockers = report.blockers || []
+    const warnings = report.warnings || []
+    const database = report.database
+    const current = report.current
+    const created = report.metadata?.timestamp
+      ? new Date(report.metadata.timestamp).toLocaleString()
+      : report.modified
+        ? new Date(report.modified).toLocaleString()
+        : '—'
+    const facts = [
+      backupFact(t('backupFormat'), report.format === 'full' ? t('backupFull') : report.format === 'slim' ? t('backupSlim') : report.format),
+      backupFact(t('backupCreated'), created),
+      backupFact(t('backupFileSize'), formatBytes(report.fileSize)),
+      backupFact(t('backupEntries'), String(report.entries || 0)),
+      backupFact(t('backupUncompressed'), formatBytes(report.uncompressed))
+    ].join('')
+    const databaseFacts = database
+      ? [
+          backupFact(t('backupFileSize'), formatBytes(database.size)),
+          backupFact(t('backupQuickCheck'), database.quickCheck || '—'),
+          backupFact(t('backupMigrations'), String(database.migrations || 0)),
+          database.topics === undefined || database.topics === null ? '' : backupFact(t('backupTopics'), String(database.topics)),
+          database.messages === undefined || database.messages === null ? '' : backupFact(t('backupMessages'), String(database.messages)),
+          backupFact(t('backupChain'), backupChainText(database.chain))
+        ].join('')
+      : `<div class="backup-fact wide"><span>${esc(t('backupDatabase'))}</span><strong>${esc(t('backupNoDatabase'))}</strong></div>`
+    const currentFacts =
+      current && current.exists
+        ? [
+            backupFact(t('backupFileSize'), formatBytes(current.size)),
+            backupFact(t('backupModified'), current.modified ? new Date(current.modified).toLocaleString() : '—'),
+            backupFact(t('backupMigrations'), String(current.migrations || 0))
+          ].join('')
+        : `<div class="backup-fact wide"><span>${esc(t('backupCurrent'))}</span><strong>—</strong></div>`
+    const findingBlock = (title, findings) =>
+      findings.length
+        ? `<div class="backup-section"><div class="section-label">${esc(title)}</div>
+            <div class="findings">${findings.map(findingItem).join('')}</div>
+          </div>`
+        : ''
+    return `<div class="backup-report">
+      <div class="backup-verdict ${report.restorable ? 'ok' : 'fail'}">
+        <span class="backup-verdict-icon">${report.restorable ? ICONS.check : ICONS.x}</span>
+        <div>
+          <strong>${esc(report.restorable ? t('backupReady') : t('backupBlocked'))}</strong>
+          <p>${esc(report.path)}</p>
+        </div>
+      </div>
+      <div class="backup-facts">${facts}</div>
+      <div class="backup-chips">${backupResourceChips(report.resources)}</div>
+      <div class="backup-section">
+        <div class="section-label">${esc(t('backupDatabase'))}</div>
+        <div class="backup-facts">${databaseFacts}</div>
+      </div>
+      <div class="backup-section">
+        <div class="section-label">${esc(t('backupCurrent'))}</div>
+        <div class="backup-facts">${currentFacts}</div>
+        ${current?.dbPath ? `<div class="backup-current-path">${esc(current.dbPath)}</div>` : ''}
+      </div>
+      ${findingBlock(t('backupBlockers'), blockers)}
+      ${findingBlock(t('backupWarnings'), warnings)}
+      ${report.restorable ? backupRestoreMarkup(report) : ''}
+      <p class="backup-note">${esc(t('backupReadOnly'))} ${esc(t('backupNext'))}</p>
+    </div>`
+  }
+
+  function backupRestoreMarkup(report) {
+    return `<div class="backup-section backup-restore">
+      <div class="section-label">${esc(t('backupRestoreTitle'))}</div>
+      <p class="backup-risk">${esc(t('backupRestoreWarning'))}</p>
+      <div class="backup-manual">
+        <input id="backupRestorePhrase" type="text" spellcheck="false" autocomplete="off" placeholder="${esc(t('backupRestorePhrase'))}" />
+        <button class="button small danger" id="backupRestoreButton" type="button" data-path="${esc(report.path)}" disabled>${esc(t('backupRestoreButton'))}</button>
+      </div>
+      <p class="hint" id="backupRestoreHint"></p>
+      <div id="backupRestoreStatus"></div>
+    </div>`
+  }
+
+  function backupRestoreResultMarkup(result) {
+    const backup = result.backup || {}
+    return `<div class="backup-verdict ok">
+      <span class="backup-verdict-icon">${ICONS.check}</span>
+      <div>
+        <strong>${esc(result.verified ? t('backupRestored') : t('backupRestoreSkipped'))}</strong>
+        <p>${esc(result.boot || '')}</p>
+      </div>
+    </div>
+    <div class="backup-facts">
+      ${backupFact(t('backupRestoreArchive'), backup.path || '—')}
+      ${backupFact(t('backupRestoreReplaced'), String((result.restored || []).length))}
+    </div>`
+  }
+
+  async function restoreBackup(path) {
+    if (backupBusy || !path) return
+    const input = el('backupRestorePhrase')
+    const button = el('backupRestoreButton')
+    const status = el('backupRestoreStatus')
+    if (!input || !button || !status) return
+    backupBusy = true
+    input.disabled = true
+    button.disabled = true
+    status.innerHTML = `<div class="backup-loading"><span class="spinner"></span><span>${esc(t('backupRestoring'))}</span></div>`
+    try {
+      const result = await api('/api/backups/restore', {
+        method: 'POST',
+        body: JSON.stringify({ path, confirm: input.value.trim() })
+      })
+      status.innerHTML = backupRestoreResultMarkup(result)
+      button.remove()
+    } catch (error) {
+      status.innerHTML = `<div class="backup-loading fail"><strong>${esc(t('backupRestoreFailed'))}</strong><span>${esc(error.message)}</span></div>`
+      input.disabled = false
+      button.disabled = false
+    } finally {
+      backupBusy = false
+    }
+  }
+
+  function renderBackupDiscovery(discovery) {
+    el('backupDirValue').textContent = discovery.directory || t('backupNotConfigured')
+    const files = discovery.files || []
+    if (!files.length) {
+      el('backupList').innerHTML = `<div class="empty">${esc(t('backupNoFiles'))}</div>`
+      return
+    }
+    el('backupList').innerHTML = files
+      .map(
+        (file) => `<button type="button" class="backup-item" data-backup-path="${esc(file.path)}">
+          <span class="backup-name">${esc(file.name)}</span>
+          <span class="backup-meta">${esc(formatBytes(file.size))} · ${esc(new Date(file.modified).toLocaleString())}</span>
+        </button>`
+      )
+      .join('')
+  }
+
+  async function openBackupDialog() {
+    el('backupDialog').showModal()
+    el('backupPath').value = ''
+    el('backupResult').innerHTML = ''
+    el('backupDirValue').textContent = '—'
+    el('backupList').innerHTML = `<div class="empty">${esc(t('backupReading'))}</div>`
+    try {
+      renderBackupDiscovery(await api('/api/backups'))
+    } catch (error) {
+      el('backupList').innerHTML = `<div class="empty">${esc(error.message)}</div>`
+    }
+  }
+
+  async function inspectBackup(path) {
+    if (backupBusy) return
+    if (!path) {
+      toast(t('backupNoPath'))
+      return
+    }
+    backupBusy = true
+    el('backupResult').innerHTML = `<div class="backup-loading"><span class="spinner"></span><span>${esc(t('backupReading'))}</span></div>`
+    try {
+      const report = await api('/api/backups/inspect', { method: 'POST', body: JSON.stringify({ path }) })
+      el('backupResult').innerHTML = backupReportMarkup(report)
+    } catch (error) {
+      el('backupResult').innerHTML = `<div class="backup-loading fail">${esc(t('backupFailed'))}: ${esc(error.message)}</div>`
+    } finally {
+      backupBusy = false
+    }
+  }
+
   function bind() {
     document.querySelectorAll('.quit-service').forEach((button) => {
       button.addEventListener('click', quitService)
+    })
+    document.querySelectorAll('[data-open-backup]').forEach((button) => {
+      button.addEventListener('click', () => {
+        void openBackupDialog()
+      })
     })
     const noticeLink = el('noticeLink')
     if (noticeLink) {
@@ -1872,6 +2206,11 @@
     void quitService()
   })
 
+  el('backupButton').addEventListener('click', () => {
+    closeMenu()
+    void openBackupDialog()
+  })
+
   const noticeDialog = el('noticeDialog')
   const dismissNotice = () => noticeDialog.close()
   el('noticeClose').addEventListener('click', dismissNotice)
@@ -1885,6 +2224,54 @@
       event.clientY >= box.top &&
       event.clientY <= box.bottom
     if (!inside) dismissNotice()
+  })
+
+  const backupDialog = el('backupDialog')
+  const closeBackup = () => backupDialog.close()
+  el('backupClose').addEventListener('click', closeBackup)
+  el('backupDismiss').addEventListener('click', closeBackup)
+  backupDialog.addEventListener('click', (event) => {
+    if (event.target !== backupDialog) return
+    const box = backupDialog.getBoundingClientRect()
+    const inside =
+      event.clientX >= box.left &&
+      event.clientX <= box.right &&
+      event.clientY >= box.top &&
+      event.clientY <= box.bottom
+    if (!inside) closeBackup()
+  })
+  el('backupInspect').addEventListener('click', () => {
+    void inspectBackup(el('backupPath').value.trim())
+  })
+  el('backupPath').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      void inspectBackup(el('backupPath').value.trim())
+    }
+  })
+  el('backupList').addEventListener('click', (event) => {
+    const item = event.target.closest('[data-backup-path]')
+    if (!item) return
+    el('backupPath').value = item.dataset.backupPath
+    void inspectBackup(item.dataset.backupPath)
+  })
+  el('backupResult').addEventListener('input', (event) => {
+    if (event.target.id !== 'backupRestorePhrase') return
+    const button = el('backupRestoreButton')
+    const hint = el('backupRestoreHint')
+    if (!button) return
+    const value = event.target.value.trim()
+    const matches = locale === 'zh' ? value === restorePhrase() : value.toUpperCase() === restorePhrase()
+    button.disabled = !matches || backupBusy
+    if (hint) {
+      hint.textContent = value && !matches ? t('backupRestoreMismatch') : ''
+      hint.className = matches ? 'hint valid' : 'hint'
+    }
+  })
+  el('backupResult').addEventListener('click', (event) => {
+    const button = event.target.closest('#backupRestoreButton')
+    if (!button) return
+    void restoreBackup(button.dataset.path)
   })
 
   void bootstrap()
