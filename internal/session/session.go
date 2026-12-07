@@ -353,6 +353,15 @@ func (s *Session) RestoreBackup(archivePath, confirm string) (*userbackup.Restor
 			s.addActivity(Activity{Kind: "error", Summary: message, OK: false})
 			return nil, errors.New(message)
 		}
+		var probe *userbackup.ProbeError
+		if errors.As(err, &probe) {
+			message := s.text(
+				fmt.Sprintf("Doctor could not check whether Cherry Studio is using the database: %v", probe.Err),
+				fmt.Sprintf("无法检查数据库是否正在被占用：%v", probe.Err),
+			)
+			s.addActivity(Activity{Kind: "error", Summary: message, OK: false})
+			return nil, errors.New(message)
+		}
 		s.addActivity(Activity{Kind: "error", Summary: err.Error(), OK: false})
 		return nil, err
 	}
