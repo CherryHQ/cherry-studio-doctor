@@ -63,7 +63,7 @@ func CheckConfirmation(value, locale string) error {
 	expected := ConfirmationPhrase(locale)
 	if locale == "zh" {
 		if strings.TrimSpace(value) != expected {
-			return fmt.Errorf("type %q to confirm the restore", expected)
+			return fmt.Errorf("请输入“%s”以确认恢复", expected)
 		}
 		return nil
 	}

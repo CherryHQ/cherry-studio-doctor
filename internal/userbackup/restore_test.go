@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/CherryHQ/cherry-studio-doctor/internal/migrationchain"
@@ -21,8 +22,12 @@ func TestConfirmationPhrase(t *testing.T) {
 	if err := CheckConfirmation("恢复", "zh"); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckConfirmation("yes", "zh"); err == nil {
+	err := CheckConfirmation("yes", "zh")
+	if err == nil {
 		t.Fatal("a wrong phrase must be rejected")
+	}
+	if !strings.Contains(err.Error(), "恢复") {
+		t.Fatalf("the zh rejection must name the expected phrase: %v", err)
 	}
 }
 
