@@ -485,6 +485,13 @@ func (s *Session) text(en, zh string) string {
 	return en
 }
 
+func (s *Session) findingSummary(finding model.Finding) string {
+	if s.cfg.Locale == "zh" && finding.SummaryZH != "" {
+		return finding.SummaryZH
+	}
+	return finding.Summary
+}
+
 func (s *Session) fail(err error) {
 	s.mu.Lock()
 	s.lastError = s.secrets.Redact(err.Error())
@@ -820,7 +827,10 @@ func (s *Session) reportMigration(dbPath, folder string, view migrationchain.Vie
 			"The database was migrated by a newer Cherry Studio than the installed one. Update the app instead of repairing this database.",
 			"数据库由比当前安装版本更新的 Cherry Studio 迁移。请升级应用，而不是修复这个数据库。",
 		)
-		evidence = fmt.Sprintf("%d recorded migration(s), %d bundled", len(view.Ledger), len(view.Entries))
+		evidence = s.text(
+			fmt.Sprintf("%d recorded migration(s), %d bundled", len(view.Ledger), len(view.Entries)),
+			fmt.Sprintf("已记录 %d 条迁移，内置 %d 条", len(view.Ledger), len(view.Entries)),
+		)
 	} else {
 		ok, missing, err := migrationchain.ContainsSnapshot(dbPath, view.Entries)
 		view.Repairable = err == nil && ok
@@ -831,7 +841,10 @@ func (s *Session) reportMigration(dbPath, folder string, view migrationchain.Vie
 				"The migration ledger does not match the app's bundled chain, but the database already contains every expected object, so Doctor can rewrite the ledger.",
 				"迁移记录与应用内置迁移链不一致，但数据库已包含全部目标对象，Doctor 可以重写迁移记录。",
 			)
-			evidence = fmt.Sprintf("%d bundled migration(s)", len(view.Entries))
+			evidence = s.text(
+				fmt.Sprintf("%d bundled migration(s)", len(view.Entries)),
+				fmt.Sprintf("内置 %d 条迁移", len(view.Entries)),
+			)
 		case err != nil:
 			summary = s.text(
 				"The migration ledger does not match the app's bundled chain and Doctor could not verify the schema.",
@@ -1093,7 +1106,7 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 			s.findings = findings
 			s.mu.Unlock()
 			for _, finding := range findings {
-				s.addActivity(Activity{Kind: "finding", Name: finding.Category, Summary: finding.Summary, OK: finding.Severity != model.SeverityError})
+				s.addActivity(Activity{Kind: "finding", Name: finding.Category, Summary: s.findingSummary(finding), OK: finding.Severity != model.SeverityError})
 			}
 			fingerprint, _ := preflight.Fingerprint(dbPath)
 			s.mu.Lock()
@@ -1110,10 +1123,11 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 		}
 		s.mu.Lock()
 		s.findings = []model.Finding{{
-			Category: "database-missing",
-			Severity: model.SeverityError,
-			Summary:  "No database found at " + dbPath,
-			Evidence: dbPath,
+			Category:  "database-missing",
+			Severity:  model.SeverityError,
+			Summary:   "No database found at " + dbPath,
+			SummaryZH: "未在以下位置找到数据库：" + dbPath,
+			Evidence:  dbPath,
 		}}
 		s.mu.Unlock()
 		s.phaseSet(PhaseFailed)
@@ -1126,13 +1140,13 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	findings = append(findings, preflight.Logs(s.logsDir)...)
 	findings = append(findings, preflight.DataDirectory(userData)...)
 	if len(findings) == 0 {
-		findings = append(findings, model.Finding{Category: "no-issues", Severity: model.SeverityInfo, Summary: "No preflight problems were detected."})
+		findings = append(findings, model.Finding{Category: "no-issues", Severity: model.SeverityInfo, Summary: "No preflight problems were detected.", SummaryZH: "未检测到预检问题。"})
 	}
 	s.mu.Lock()
 	s.findings = findings
 	s.mu.Unlock()
 	for _, finding := range findings {
-		s.addActivity(Activity{Kind: "finding", Name: finding.Category, Summary: finding.Summary, OK: finding.Severity != model.SeverityError})
+		s.addActivity(Activity{Kind: "finding", Name: finding.Category, Summary: s.findingSummary(finding), OK: finding.Severity != model.SeverityError})
 	}
 
 	busyView := s.inspectOccupancy(dbPath)

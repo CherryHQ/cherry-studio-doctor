@@ -255,13 +255,15 @@ func Inspect(archivePath string, options Options) (*Report, error) {
 		report.Format = formatOf(report.Metadata.Resources)
 	} else {
 		report.Blockers = append(report.Blockers, finding("backup-metadata", model.SeverityError,
-			"This ZIP has no valid metadata.json, so Cherry Studio cannot restore it."))
+			"This ZIP has no valid metadata.json, so Cherry Studio cannot restore it.",
+			"这个 ZIP 没有有效的 metadata.json，Cherry Studio 无法从中恢复。"))
 	}
 
 	dbEntry := index.databaseEntry()
 	if dbEntry == nil {
 		report.Blockers = append(report.Blockers, finding("backup-database", model.SeverityError,
-			"The backup does not contain Data/cherrystudio.sqlite."))
+			"The backup does not contain Data/cherrystudio.sqlite.",
+			"备份中不包含 Data/cherrystudio.sqlite。"))
 	} else {
 		report.Database = inspectDatabase(dbEntry, options, report)
 	}
@@ -387,22 +389,26 @@ func readMetadata(index *index) *Metadata {
 func validateMetadata(metadata *Metadata, report *Report) {
 	if metadata.AppName != "Cherry Studio" {
 		report.Blockers = append(report.Blockers, finding("backup-metadata", model.SeverityError,
-			"This backup was not created by Cherry Studio."))
+			"This backup was not created by Cherry Studio.",
+			"这个备份不是由 Cherry Studio 创建的。"))
 	}
 	switch {
 	case metadata.Version > BackupVersion:
 		report.Blockers = append(report.Blockers, finding("backup-version", model.SeverityError,
-			fmt.Sprintf("The backup was created by a newer version (format %d); this app supports format %d.", metadata.Version, BackupVersion)))
+			fmt.Sprintf("The backup was created by a newer version (format %d); this app supports format %d.", metadata.Version, BackupVersion),
+			fmt.Sprintf("备份由更新的版本创建（格式 %d）；当前应用仅支持格式 %d。", metadata.Version, BackupVersion)))
 	case metadata.Version != BackupVersion:
 		report.Blockers = append(report.Blockers, finding("backup-version", model.SeverityError,
-			fmt.Sprintf("Unsupported backup format %d; Cherry Studio v2 restores format %d only.", metadata.Version, BackupVersion)))
+			fmt.Sprintf("Unsupported backup format %d; Cherry Studio v2 restores format %d only.", metadata.Version, BackupVersion),
+			fmt.Sprintf("不支持的备份格式 %d；Cherry Studio v2 只能恢复格式 %d。", metadata.Version, BackupVersion)))
 	}
 	resources := metadata.Resources
 	complete := resources.Data && !resources.Database && !resources.AppClaude &&
 		resources.Cache && resources.IndexedDB == resources.LocalStore
 	if !complete {
 		report.Blockers = append(report.Blockers, finding("backup-metadata", model.SeverityError,
-			"The backup metadata does not describe a complete v7 layout."))
+			"The backup metadata does not describe a complete v7 layout.",
+			"备份元数据描述的不是完整的 v7 结构。"))
 	}
 }
 
@@ -413,7 +419,8 @@ func validateResources(index *index, report *Report) {
 	require := func(name string, present bool) {
 		if !present {
 			report.Blockers = append(report.Blockers, finding("backup-resource", model.SeverityError,
-				"The backup metadata promises "+name+", but the archive does not contain it."))
+				"The backup metadata promises "+name+", but the archive does not contain it.",
+				"备份元数据声明包含 "+name+"，但压缩包中不存在。"))
 		}
 	}
 	require("Data", index.dirs["Data"] != nil || index.find("Data/cherrystudio.sqlite") != nil)
@@ -426,21 +433,25 @@ func validateResources(index *index, report *Report) {
 	}
 	if index.find("Data/restore-journal.json") != nil {
 		report.Warnings = append(report.Warnings, finding("backup-journal", model.SeverityWarning,
-			"The backup contains a restore journal; Cherry Studio normally excludes it."))
+			"The backup contains a restore journal; Cherry Studio normally excludes it.",
+			"备份中包含恢复记录，Cherry Studio 通常会排除它。"))
 	}
 	for _, suffix := range []string{"-wal", "-shm"} {
 		if index.find("Data/cherrystudio.sqlite"+suffix) != nil {
 			report.Warnings = append(report.Warnings, finding("backup-sidecar", model.SeverityWarning,
-				"The backup contains SQLite sidecar data; the app expects a sealed database."))
+				"The backup contains SQLite sidecar data; the app expects a sealed database.",
+				"备份中包含 SQLite 边车文件；应用期望的是已封存的数据库。"))
 		}
 	}
 	if index.unsafe > 0 {
 		report.Warnings = append(report.Warnings, finding("backup-paths", model.SeverityWarning,
-			fmt.Sprintf("%d archive entry name(s) are unsafe and were ignored.", index.unsafe)))
+			fmt.Sprintf("%d archive entry name(s) are unsafe and were ignored.", index.unsafe),
+			fmt.Sprintf("压缩包中有 %d 个不安全的条目名称，已忽略。", index.unsafe)))
 	}
 	if report.Metadata.Resources.IndexedDB == false && (index.dirs["IndexedDB"] != nil || index.dirs["Local Storage"] != nil) {
 		report.Warnings = append(report.Warnings, finding("backup-resource", model.SeverityWarning,
-			"This slim backup unexpectedly contains browser storage."))
+			"This slim backup unexpectedly contains browser storage.",
+			"这个精简备份意外包含了浏览器存储数据。"))
 	}
 }
 
@@ -455,14 +466,16 @@ func inspectDatabase(file *zip.File, options Options, report *Report) *DatabaseV
 	temp, err := os.MkdirTemp("", "cherry-doctor-backup-")
 	if err != nil {
 		report.Blockers = append(report.Blockers, finding("backup-database", model.SeverityError,
-			"The backup database could not be staged for inspection."))
+			"The backup database could not be staged for inspection.",
+			"备份数据库无法暂存以便检查。"))
 		return nil
 	}
 	defer os.RemoveAll(temp)
 	target := filepath.Join(temp, "cherrystudio.sqlite")
 	if err := extract(file, target); err != nil {
 		report.Blockers = append(report.Blockers, finding("backup-database", model.SeverityError,
-			"The backup database could not be read: "+err.Error()))
+			"The backup database could not be read: "+err.Error(),
+			"备份数据库无法读取："+err.Error()))
 		return nil
 	}
 	view := &DatabaseView{Entry: normalize(file.Name), Size: int64(file.UncompressedSize64)}
@@ -474,7 +487,8 @@ func inspectDatabase(file *zip.File, options Options, report *Report) *DatabaseV
 	handle, err := sqlitex.OpenSnapshot(target)
 	if err != nil {
 		report.Blockers = append(report.Blockers, finding("backup-database", model.SeverityError,
-			"The backup database cannot be opened by SQLite: "+err.Error()))
+			"The backup database cannot be opened by SQLite: "+err.Error(),
+			"SQLite 无法打开备份数据库："+err.Error()))
 		return view
 	}
 	defer handle.Close()
@@ -483,16 +497,18 @@ func inspectDatabase(file *zip.File, options Options, report *Report) *DatabaseV
 	if view.QuickCheck != "ok" {
 		detail := sqlitex.IntegrityCheck(handle.SQL)
 		report.Blockers = append(report.Blockers, finding("backup-integrity", model.SeverityError,
-			"The backup database failed quick_check.", truncate(detail, 2000)))
+			"The backup database failed quick_check.", "备份数据库未通过 quick_check。", truncate(detail, 2000)))
 	} else {
 		report.Warnings = append(report.Warnings, finding("backup-integrity", model.SeverityInfo,
-			"The backup database passed quick_check; the full integrity check runs again before a restore."))
+			"The backup database passed quick_check; the full integrity check runs again before a restore.",
+			"备份数据库已通过 quick_check；恢复前还会再执行一次完整的完整性检查。"))
 	}
 	if count, err := sqlitex.RowCount(handle.SQL, "SELECT COUNT(*) FROM __drizzle_migrations"); err == nil {
 		view.Migrations = int(count)
 	} else {
 		report.Blockers = append(report.Blockers, finding("backup-migrations", model.SeverityError,
-			"The backup database has no readable migration ledger."))
+			"The backup database has no readable migration ledger.",
+			"备份数据库中没有可读取的迁移记录。"))
 	}
 	view.Topics = countTable(handle.SQL, "topic")
 	view.Messages = countTable(handle.SQL, "message")
@@ -512,20 +528,23 @@ func inspectChain(db *sql.DB, options Options, report *Report) ChainView {
 	view := ChainView{Status: "unchecked"}
 	if options.Executable == "" {
 		report.Warnings = append(report.Warnings, finding("backup-chain", model.SeverityWarning,
-			"The installed app's migration chain is unknown, so the chain comparison was skipped."))
+			"The installed app's migration chain is unknown, so the chain comparison was skipped.",
+			"无法确定已安装应用的迁移链，已跳过比对。"))
 		return view
 	}
 	folder, err := migrationchain.Locate(options.Platform, options.Executable)
 	if err != nil {
 		report.Warnings = append(report.Warnings, finding("backup-chain", model.SeverityWarning,
-			"The installed app's migration chain was not found; the restore gate will still check it."))
+			"The installed app's migration chain was not found; the restore gate will still check it.",
+			"未找到已安装应用的迁移链；恢复前的校验仍会检查。"))
 		view.Detail = err.Error()
 		return view
 	}
 	chain, err := migrationchain.Inspect(db, folder)
 	if err != nil {
 		report.Warnings = append(report.Warnings, finding("backup-chain", model.SeverityWarning,
-			"The backup migration ledger could not be compared with the installed app.", err.Error()))
+			"The backup migration ledger could not be compared with the installed app.",
+			"无法将备份的迁移记录与已安装应用比对。", err.Error()))
 		view.Detail = err.Error()
 		return view
 	}
@@ -540,28 +559,34 @@ func inspectChain(db *sql.DB, options Options, report *Report) ChainView {
 			missing, err := missingObjects(db, chain.Entries[:applied])
 			if err != nil {
 				report.Warnings = append(report.Warnings, finding("backup-schema", model.SeverityWarning,
-					"The backup schema could not be fully compared with the bundled chain.", err.Error()))
+					"The backup schema could not be fully compared with the bundled chain.",
+					"无法将备份的表结构与内置迁移链完整比对。", err.Error()))
 			} else if len(missing) > 0 {
 				report.Warnings = append(report.Warnings, finding("backup-schema", model.SeverityWarning,
-					fmt.Sprintf("The backup ledger records migrations whose objects are missing (%s); Cherry Studio may fail to start after the restore.", strings.Join(limit(missing, 5), ", "))))
+					fmt.Sprintf("The backup ledger records migrations whose objects are missing (%s); Cherry Studio may fail to start after the restore.", strings.Join(limit(missing, 5), ", ")),
+					fmt.Sprintf("备份的迁移记录包含对象缺失的迁移（%s）；恢复后 Cherry Studio 可能无法启动。", strings.Join(limit(missing, 5), ", "))))
 			}
 		}
 	case migrationchain.StatusAhead:
 		report.Blockers = append(report.Blockers, finding("backup-chain", model.SeverityError,
-			"The backup was migrated by a newer build and cannot be restored by this app."))
+			"The backup was migrated by a newer build and cannot be restored by this app.",
+			"备份由更新的版本迁移过，当前应用无法恢复。"))
 	case migrationchain.StatusFork:
 		missing, err := missingObjects(db, chain.Entries)
 		switch {
 		case err != nil:
 			report.Blockers = append(report.Blockers, finding("backup-chain", model.SeverityError,
-				"The backup migration chain diverges from the installed app, and its schema could not be verified.", err.Error()))
+				"The backup migration chain diverges from the installed app, and its schema could not be verified.",
+				"备份的迁移链与已安装应用不一致，且无法校验其表结构。", err.Error()))
 		case len(missing) > 0:
 			report.Blockers = append(report.Blockers, finding("backup-chain", model.SeverityError,
-				fmt.Sprintf("The backup migration chain diverges from the installed app and %d expected object(s) are missing (%s).", len(missing), strings.Join(limit(missing, 5), ", "))))
+				fmt.Sprintf("The backup migration chain diverges from the installed app and %d expected object(s) are missing (%s).", len(missing), strings.Join(limit(missing, 5), ", ")),
+				fmt.Sprintf("备份的迁移链与已安装应用不一致，且缺少 %d 个预期对象（%s）。", len(missing), strings.Join(limit(missing, 5), ", "))))
 		default:
 			view.Repairable = true
 			report.Warnings = append(report.Warnings, finding("backup-chain", model.SeverityWarning,
-				"The backup migration ledger diverges from the installed app, but its schema matches. Doctor will rewrite the ledger during the restore, before startup verification."))
+				"The backup migration ledger diverges from the installed app, but its schema matches. Doctor will rewrite the ledger during the restore, before startup verification.",
+				"备份的迁移记录与已安装应用不一致，但表结构一致。Doctor 会在恢复时重写迁移记录，然后再做启动验证。"))
 		}
 	}
 	return view
@@ -606,7 +631,8 @@ func comparePlatform(metadata *Metadata, host paths.Platform, report *Report) {
 		return
 	}
 	report.Warnings = append(report.Warnings, finding("backup-platform", model.SeverityWarning,
-		fmt.Sprintf("The backup was created on %s; restoring it on %s can leave workspace and MCP paths broken.", metadata.Platform, host)))
+		fmt.Sprintf("The backup was created on %s; restoring it on %s can leave workspace and MCP paths broken.", metadata.Platform, host),
+		fmt.Sprintf("备份创建于 %s；在 %s 上恢复可能导致工作区和 MCP 路径失效。", metadata.Platform, host)))
 }
 
 func compareAge(metadata *Metadata, report *Report) {
@@ -617,12 +643,14 @@ func compareAge(metadata *Metadata, report *Report) {
 	if report.Current != nil && report.Current.Exists {
 		if modified, err := time.Parse(time.RFC3339, report.Current.Modified); err == nil && modified.After(backupTime) {
 			report.Warnings = append(report.Warnings, finding("backup-age", model.SeverityWarning,
-				"The backup predates the current database; changes made after it will be lost."))
+				"The backup predates the current database; changes made after it will be lost.",
+				"备份早于当前数据库；备份之后的改动将会丢失。"))
 			return
 		}
 	}
 	report.Warnings = append(report.Warnings, finding("backup-age", model.SeverityInfo,
-		"Backup created "+backupTime.UTC().Format("2006-01-02 15:04:05Z")))
+		"Backup created "+backupTime.UTC().Format("2006-01-02 15:04:05Z"),
+		"备份创建于 "+backupTime.UTC().Format("2006-01-02 15:04:05Z")))
 }
 
 func extract(file *zip.File, target string) error {
@@ -661,8 +689,8 @@ func readEntry(file *zip.File, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(reader, limit))
 }
 
-func finding(category string, severity model.Severity, summary string, evidence ...string) model.Finding {
-	result := model.Finding{Category: category, Severity: severity, Summary: summary}
+func finding(category string, severity model.Severity, summary, summaryZH string, evidence ...string) model.Finding {
+	result := model.Finding{Category: category, Severity: severity, Summary: summary, SummaryZH: summaryZH}
 	if len(evidence) > 0 {
 		result.Evidence = evidence[0]
 	}

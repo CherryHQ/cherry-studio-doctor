@@ -57,29 +57,32 @@ func Database(dbPath string) Result {
 	if err != nil {
 		result.Missing = true
 		add(model.Finding{
-			Category: "database-missing",
-			Severity: model.SeverityError,
-			Summary:  "No database found at " + dbPath,
-			Evidence: dbPath,
+			Category:  "database-missing",
+			Severity:  model.SeverityError,
+			Summary:   "No database found at " + dbPath,
+			SummaryZH: "未找到数据库：" + dbPath,
+			Evidence:  dbPath,
 		})
 		return result
 	}
 	if stat.Size() == 0 {
 		add(model.Finding{
-			Category: "database-empty",
-			Severity: model.SeverityError,
-			Summary:  "The database file is zero bytes, so migrations cannot run.",
-			Evidence: dbPath,
+			Category:  "database-empty",
+			Severity:  model.SeverityError,
+			Summary:   "The database file is zero bytes, so migrations cannot run.",
+			SummaryZH: "数据库文件为 0 字节，无法执行迁移。",
+			Evidence:  dbPath,
 		})
 	}
 	wal := dbPath + "-wal"
 	if _, err := os.Stat(wal); err == nil {
 		if _, statErr := os.Stat(dbPath); statErr != nil {
 			add(model.Finding{
-				Category: "wal-orphan",
-				Severity: model.SeverityWarning,
-				Summary:  "A write-ahead log exists without its database file.",
-				Evidence: wal,
+				Category:  "wal-orphan",
+				Severity:  model.SeverityWarning,
+				Summary:   "A write-ahead log exists without its database file.",
+				SummaryZH: "存在 WAL 日志，但对应的数据库文件不存在。",
+				Evidence:  wal,
 			})
 		}
 	}
@@ -90,10 +93,11 @@ func Database(dbPath string) Result {
 	handle, err := sqlitex.OpenSnapshot(dbPath)
 	if err != nil {
 		add(model.Finding{
-			Category: "database-unopenable",
-			Severity: model.SeverityError,
-			Summary:  "The database file cannot be opened by SQLite.",
-			Evidence: err.Error(),
+			Category:  "database-unopenable",
+			Severity:  model.SeverityError,
+			Summary:   "The database file cannot be opened by SQLite.",
+			SummaryZH: "SQLite 无法打开数据库文件。",
+			Evidence:  err.Error(),
 		})
 		return result
 	}
@@ -103,33 +107,37 @@ func Database(dbPath string) Result {
 	if quick != "ok" {
 		detail := sqlitex.IntegrityCheck(handle.SQL)
 		add(model.Finding{
-			Category: "database-corrupt",
-			Severity: model.SeverityError,
-			Summary:  "SQLite quick_check failed: " + quick,
-			Evidence: truncate(detail, 2000),
+			Category:  "database-corrupt",
+			Severity:  model.SeverityError,
+			Summary:   "SQLite quick_check failed: " + quick,
+			SummaryZH: "SQLite quick_check 未通过：" + quick,
+			Evidence:  truncate(detail, 2000),
 		})
 	} else {
 		add(model.Finding{
-			Category: "database-integrity",
-			Severity: model.SeverityInfo,
-			Summary:  "SQLite quick_check passed.",
-			Evidence: dbPath,
+			Category:  "database-integrity",
+			Severity:  model.SeverityInfo,
+			Summary:   "SQLite quick_check passed.",
+			SummaryZH: "SQLite quick_check 已通过。",
+			Evidence:  dbPath,
 		})
 	}
 
 	if count, err := sqlitex.RowCount(handle.SQL, "SELECT COUNT(*) FROM __drizzle_migrations"); err != nil {
 		add(model.Finding{
-			Category: "migration-drift",
-			Severity: model.SeverityWarning,
-			Summary:  "The migration table is missing, so the schema may be from an unsupported state.",
-			Evidence: "__drizzle_migrations",
+			Category:  "migration-drift",
+			Severity:  model.SeverityWarning,
+			Summary:   "The migration table is missing, so the schema may be from an unsupported state.",
+			SummaryZH: "迁移表不存在，当前数据库结构可能来自不受支持的状态。",
+			Evidence:  "__drizzle_migrations",
 		})
 	} else {
 		add(model.Finding{
-			Category: "migrations",
-			Severity: model.SeverityInfo,
-			Summary:  plural(count) + " migration record(s) present.",
-			Evidence: "__drizzle_migrations",
+			Category:  "migrations",
+			Severity:  model.SeverityInfo,
+			Summary:   plural(count) + " migration record(s) present.",
+			SummaryZH: "已记录 " + plural(count) + " 条迁移。",
+			Evidence:  "__drizzle_migrations",
 		})
 	}
 	return result
@@ -147,10 +155,11 @@ func Journal(userData string) []model.Finding {
 	var parsed map[string]any
 	if json.Unmarshal(data, &parsed) != nil {
 		return []model.Finding{{
-			Category: "restore-journal",
-			Severity: model.SeverityWarning,
-			Summary:  "A restore journal exists but cannot be parsed.",
-			Evidence: journal,
+			Category:  "restore-journal",
+			Severity:  model.SeverityWarning,
+			Summary:   "A restore journal exists but cannot be parsed.",
+			SummaryZH: "存在恢复记录，但内容无法解析。",
+			Evidence:  journal,
 		}}
 	}
 	status := firstString(parsed, "status", "state", "phase")
@@ -162,10 +171,11 @@ func Journal(userData string) []model.Finding {
 		return nil
 	}
 	return []model.Finding{{
-		Category: "restore-journal",
-		Severity: model.SeverityWarning,
-		Summary:  `A restore journal is present in state "` + status + `".`,
-		Evidence: journal,
+		Category:  "restore-journal",
+		Severity:  model.SeverityWarning,
+		Summary:   `A restore journal is present in state "` + status + `".`,
+		SummaryZH: `恢复记录当前状态为“` + status + `”。`,
+		Evidence:  journal,
 	}}
 }
 
@@ -208,10 +218,11 @@ func Logs(logsDir string) []model.Finding {
 			line := strings.TrimSpace(lines[index])
 			if line != "" && fatalPattern.MatchString(line) {
 				findings = append(findings, model.Finding{
-					Category: "logs-fatal",
-					Severity: model.SeverityWarning,
-					Summary:  "Fatal entry in " + name + ".",
-					Evidence: truncate(line, 500),
+					Category:  "logs-fatal",
+					Severity:  model.SeverityWarning,
+					Summary:   "Fatal entry in " + name + ".",
+					SummaryZH: name + " 中存在致命错误记录。",
+					Evidence:  truncate(line, 500),
 				})
 				break
 			}

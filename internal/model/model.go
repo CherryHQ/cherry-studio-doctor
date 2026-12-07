@@ -14,7 +14,10 @@ type Finding struct {
 	Category string   `json:"category"`
 	Severity Severity `json:"severity"`
 	Summary  string   `json:"summary"`
-	Evidence string   `json:"evidence,omitempty"`
+	// SummaryZH is the Chinese rendering shown by the zh UI. Reports and the
+	// CLI keep Summary so their output stays stable.
+	SummaryZH string `json:"summaryZh,omitempty"`
+	Evidence  string `json:"evidence,omitempty"`
 }
 
 type Fingerprint struct {

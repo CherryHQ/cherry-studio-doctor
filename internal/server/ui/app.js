@@ -320,6 +320,9 @@
         'backup-sidecar': '备份中的数据库旁文件',
         'backup-paths': '备份中的异常路径',
         'restore-complete': '备份已恢复',
+        'migration-ledger': '迁移记录不一致',
+        'job-interrupted': '中断的任务',
+        'startup-ok': '启动正常',
         'no-issues': '未发现明显问题'
       },
       phases: {
@@ -672,6 +675,9 @@
         'backup-sidecar': 'Database sidecars in backup',
         'backup-paths': 'Unsafe paths in backup',
         'restore-complete': 'Backup restored',
+        'migration-ledger': 'Migration ledger mismatch',
+        'job-interrupted': 'Interrupted jobs',
+        'startup-ok': 'Startup check passed',
         'no-issues': 'No obvious problems'
       },
       phases: {
@@ -733,6 +739,10 @@
 
   const el = (id) => document.getElementById(id)
   const t = (key) => (I18N[locale] && I18N[locale][key]) || I18N.en[key] || key
+
+  function findingSummary(finding) {
+    return locale === 'zh' && finding.summaryZh ? finding.summaryZh : finding.summary
+  }
 
   function plainText(value) {
     return String(value ?? '')
@@ -1092,7 +1102,7 @@
       <span class="finding-icon">${icon}</span>
       <div class="finding-body">
         <div class="finding-title">${esc(findingTitle(finding))}</div>
-        <div class="finding-detail">${esc(finding.summary)}${finding.evidence ? ` · ${esc(finding.evidence)}` : ''}</div>
+        <div class="finding-detail">${esc(findingSummary(finding))}${finding.evidence ? ` · ${esc(finding.evidence)}` : ''}</div>
       </div>
     </div>`
   }
