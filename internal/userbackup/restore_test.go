@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/CherryHQ/cherry-studio-doctor/internal/migrationchain"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/sqlitex"
 )
@@ -104,6 +105,61 @@ func TestRestoreSwapsDatabaseAndResources(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(fixture.userData, ".doctor-restore")); !os.IsNotExist(err) {
 		t.Fatalf("restore staging was not cleaned up, err = %v", err)
+	}
+}
+
+func TestRestoreRepairsForkedLedger(t *testing.T) {
+	fixture := newFixture(t)
+	backupDB := makeDatabase(t, fixture.chain)
+	handle, err := sqlitex.OpenReadWrite(backupDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handle.SQL.Exec("UPDATE __drizzle_migrations SET hash = 'stale'"); err != nil {
+		t.Fatal(err)
+	}
+	handle.Close()
+	archivePath := filepath.Join(t.TempDir(), "fork.zip")
+	writeBackup(t, archivePath, metadata(7, "linux", true), backupDB, true)
+
+	liveDB := filepath.Join(fixture.userData, "Data", "cherrystudio.sqlite")
+	if err := os.MkdirAll(filepath.Dir(liveDB), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyEntry(makeDatabase(t, fixture.chain), liveDB); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := Restore(RestoreOptions{
+		ArchivePath: archivePath,
+		UserData:    fixture.userData,
+		DBPath:      liveDB,
+		BackupDir:   filepath.Join(t.TempDir(), "backup"),
+		Platform:    paths.Linux,
+		Executable:  fixture.exe,
+		SkipVerify:  true,
+	})
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if !result.LedgerRepaired || result.LedgerMigrations != 1 {
+		t.Fatalf("ledger = repaired %v, migrations %d", result.LedgerRepaired, result.LedgerMigrations)
+	}
+	entries, err := migrationchain.Load(fixture.chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := sqlitex.OpenReadOnly(liveDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	var hash string
+	if err := restored.SQL.QueryRow("SELECT hash FROM __drizzle_migrations").Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if hash != entries[0].Hash {
+		t.Fatalf("ledger hash = %q, want %q", hash, entries[0].Hash)
 	}
 }
 

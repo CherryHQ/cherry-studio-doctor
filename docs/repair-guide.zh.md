@@ -21,9 +21,9 @@ cherry-studio-doctor inspect --list-backups
 cherry-studio-doctor inspect --backup-file "/备份文件完整路径/cherry-studio.backup.zip"
 ```
 
-Doctor 会列出你在应用中配置的本地备份目录里的 ZIP，也接受其他任意 ZIP 路径。它会校验归档结构、数据库完整性和迁移链是否匹配已安装的应用，并显示恢复会覆盖的会话、消息和当前数据。预览是只读的：只会把备份中的数据库复制到私有临时目录检查，不会修改备份文件或用户数据目录中的任何文件。
+Doctor 会列出你在应用中配置的本地备份目录里的 ZIP，也接受其他任意 ZIP 路径。它会校验归档结构、数据库完整性和迁移链是否匹配已安装的应用，并显示恢复会覆盖的会话、消息和当前数据。如果迁移记录不一致，但数据库已经包含内置迁移链创建的全部对象，预览会标记为可在恢复时修复，而不是直接阻断。预览是只读的：只会把备份中的数据库复制到私有临时目录检查，不会修改备份文件或用户数据目录中的任何文件。
 
-通过预览的备份可以在同一对话框里恢复，也可以使用 `restore` 模式。恢复前必须退出 Cherry Studio，并键入 `恢复`（英文为 `RESTORE`）确认；**风险由你自担。** Doctor 会先保存一份原始恢复归档，再替换数据库、缓存、IndexedDB、Local Storage 和备份中的 `Data` 条目，同时保留备份里没有的现有文件。`quick_check` 必须通过，Doctor 还会启动 Cherry Studio 确认。任何一步失败都会把所有已替换的路径放回原位，并在结果中给出恢复归档位置。
+通过预览的备份可以在同一对话框里恢复，也可以使用 `restore` 模式。恢复前必须退出 Cherry Studio，并键入 `恢复`（英文为 `RESTORE`）确认；**风险由你自担。** Doctor 会先保存一份原始恢复归档，再替换数据库、缓存、IndexedDB、Local Storage 和备份中的 `Data` 条目，同时保留备份里没有的现有文件。`quick_check` 必须通过。如果恢复后的迁移记录不一致，但数据库结构匹配，Doctor 只会重写 `__drizzle_migrations`，然后启动 Cherry Studio 确认。成功恢复后还会清除之前的诊断结果，避免对新数据库复用旧修复计划。任何一步失败都会把所有已替换的路径放回原位，并在结果中给出恢复归档位置。
 
 ```sh
 cherry-studio-doctor restore --backup-file "/备份文件完整路径/cherry-studio.backup.zip" --accept-risk 恢复
@@ -78,4 +78,4 @@ Doctor 只在 Cherry Studio 退出后运行，并且独占数据库，所以仍�
 - 仅验证使用 API Key 且支持工具调用的 OpenAI 兼容服务商。本版本不支持 OAuth、IAM、仅 Anthropic、仅 Gemini 以及 Cherry 托管服务商。
 - 智能体没有 shell。如果某项修复需要工具集无法表达的命令，它会停止并说明缺少什么。
 - 修复效果取决于模型判断与备份范围。备份范围之外新建的文件不会被还原。
-- 直接恢复会保留备份中没有的现有 `Data` 条目，也不会重写迁移记录；迁移链与已安装应用不匹配的备份会在预览阶段被阻断。
+- 直接恢复会保留备份中没有的现有 `Data` 条目。如果备份的迁移记录与应用不一致，但数据库结构匹配，Doctor 会在启动验证前只重写 `__drizzle_migrations`；结构缺少预期对象，或备份由更新版本迁移过的，会在预览阶段被阻断。

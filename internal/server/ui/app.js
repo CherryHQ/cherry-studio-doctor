@@ -80,6 +80,10 @@
       backupFileSize: '文件大小',
       backupModified: '修改时间',
       backupChainUnchecked: '未比较',
+      backupChainPrefix: '一致前缀',
+      backupChainFork: '链不一致',
+      backupChainAhead: '备份较新',
+      backupChainRepairable: '恢复时修复',
       backupFull: '完整备份',
       backupSlim: '精简备份',
       backupNoDatabase: '备份中没有数据库',
@@ -89,8 +93,12 @@
       backupRestorePhrase: '输入“恢复”以确认',
       backupRestoreButton: '恢复并验证启动',
       backupRestoring: '正在恢复并验证启动…',
+      backupRestoreRepairNote: '这个备份的迁移记录与应用不一致，但数据库结构匹配；Doctor 会先重写迁移记录，再验证启动。',
       backupRestored: '恢复完成，Cherry Studio 已通过启动验证。',
       backupRestoreSkipped: '恢复完成；启动验证未启用。',
+      backupLedgerRepaired: '恢复过程中已重写迁移记录，使其与当前安装的应用一致。',
+      backupRestoredNote: '恢复已完成；上方恢复前归档包含被替换的数据。',
+      backupCurrentBefore: '恢复前的数据',
       backupRestoreFailed: '恢复失败',
       backupRestoreRolledBack: '已还原到恢复前的数据。',
       backupRestoreArchive: '恢复前归档',
@@ -310,6 +318,7 @@
         'backup-journal': '备份中的恢复日志',
         'backup-sidecar': '备份中的数据库旁文件',
         'backup-paths': '备份中的异常路径',
+        'restore-complete': '备份已恢复',
         'no-issues': '未发现明显问题'
       },
       phases: {
@@ -412,6 +421,10 @@
       backupFileSize: 'File size',
       backupModified: 'Modified',
       backupChainUnchecked: 'Not compared',
+      backupChainPrefix: 'Matches prefix',
+      backupChainFork: 'Diverges',
+      backupChainAhead: 'Newer than app',
+      backupChainRepairable: 'Repairable',
       backupFull: 'Full backup',
       backupSlim: 'Slim backup',
       backupNoDatabase: 'The backup has no database',
@@ -421,8 +434,13 @@
       backupRestorePhrase: 'Type RESTORE to confirm',
       backupRestoreButton: 'Restore and verify startup',
       backupRestoring: 'Restoring and verifying startup…',
+      backupRestoreRepairNote:
+        "This backup's migration ledger diverges, but its schema matches. Doctor rewrites the ledger before startup verification.",
       backupRestored: 'Restore complete. Cherry Studio stayed running.',
       backupRestoreSkipped: 'Restore complete. Startup verification was disabled.',
+      backupLedgerRepaired: 'The migration ledger was rewritten to match the installed app during the restore.',
+      backupRestoredNote: 'Restore complete. The recovery archive above holds the replaced data.',
+      backupCurrentBefore: 'Data before restore',
       backupRestoreFailed: 'Restore failed',
       backupRestoreRolledBack: 'The previous data was put back.',
       backupRestoreArchive: 'Recovery archive',
@@ -651,6 +669,7 @@
         'backup-journal': 'Restore journal in backup',
         'backup-sidecar': 'Database sidecars in backup',
         'backup-paths': 'Unsafe paths in backup',
+        'restore-complete': 'Backup restored',
         'no-issues': 'No obvious problems'
       },
       phases: {
@@ -982,10 +1001,16 @@
   }
 
   function hero() {
+    const restored = (state.findings || []).find((finding) => finding.category === 'restore-complete')
+    const restoredNote = restored
+      ? `<p class="hero-status"><span class="status-dot"></span><span>${esc(restored.summary)}</span></p>
+        ${restored.evidence ? `<p class="hint">${esc(t('backupRestoreArchive'))}: ${esc(restored.evidence)}</p>` : ''}`
+      : ''
     return `<section class="card hero">
       <div class="hero-icon"><img src="/logo.png" alt="" /></div>
       <h1>${esc(t('startTitle'))}</h1>
       <p>${esc(t('startBody'))}${esc(t('noticeConsentBefore'))}<button type="button" class="notice-link" id="noticeLink">${esc(t('noticeLink'))}</button>${esc(t('noticeConsentAfter'))}</p>
+      ${restoredNote}
       ${launchNote()}
       <div class="actions">
         <button class="button" id="prepareButton" ${busyAction === 'prepare' ? 'disabled' : ''}>
@@ -1646,9 +1671,18 @@
     return `<div class="backup-fact"><span>${esc(label)}</span><strong>${esc(value || '—')}</strong></div>`
   }
 
+  function backupChainStatus(status) {
+    if (status === 'prefix') return t('backupChainPrefix')
+    if (status === 'fork') return t('backupChainFork')
+    if (status === 'ahead') return t('backupChainAhead')
+    return status || '—'
+  }
+
   function backupChainText(chain) {
     if (!chain || !chain.checked) return t('backupChainUnchecked')
-    return `${chain.status} · ${chain.applied}/${chain.bundled}`
+    const parts = [backupChainStatus(chain.status), `${chain.applied}/${chain.bundled}`]
+    if (chain.repairable) parts.push(t('backupChainRepairable'))
+    return parts.join(' · ')
   }
 
   function backupResourceChips(resources) {
@@ -1721,21 +1755,25 @@
         <div class="backup-facts">${databaseFacts}</div>
       </div>
       <div class="backup-section">
-        <div class="section-label">${esc(t('backupCurrent'))}</div>
+        <div class="section-label" id="backupCurrentLabel">${esc(t('backupCurrent'))}</div>
         <div class="backup-facts">${currentFacts}</div>
         ${current?.dbPath ? `<div class="backup-current-path">${esc(current.dbPath)}</div>` : ''}
       </div>
       ${findingBlock(t('backupBlockers'), blockers)}
       ${findingBlock(t('backupWarnings'), warnings)}
       ${report.restorable ? backupRestoreMarkup(report) : ''}
-      <p class="backup-note">${esc(t('backupReadOnly'))} ${esc(t('backupNext'))}</p>
+      <p class="backup-note" id="backupFootNote">${esc(t('backupReadOnly'))} ${esc(t('backupNext'))}</p>
     </div>`
   }
 
   function backupRestoreMarkup(report) {
+    const repairNote = report.database?.chain?.repairable
+      ? `<p class="hint">${esc(t('backupRestoreRepairNote'))}</p>`
+      : ''
     return `<div class="backup-section backup-restore">
       <div class="section-label">${esc(t('backupRestoreTitle'))}</div>
       <p class="backup-risk">${esc(t('backupRestoreWarning'))}</p>
+      ${repairNote}
       <div class="backup-manual">
         <input id="backupRestorePhrase" type="text" spellcheck="false" autocomplete="off" placeholder="${esc(t('backupRestorePhrase'))}" />
         <button class="button small danger" id="backupRestoreButton" type="button" data-path="${esc(report.path)}" disabled>${esc(t('backupRestoreButton'))}</button>
@@ -1751,13 +1789,14 @@
       <span class="backup-verdict-icon">${ICONS.check}</span>
       <div>
         <strong>${esc(result.verified ? t('backupRestored') : t('backupRestoreSkipped'))}</strong>
-        <p>${esc(result.boot || '')}</p>
+        ${result.verified && result.boot ? `<p>${esc(result.boot)}</p>` : ''}
       </div>
     </div>
     <div class="backup-facts">
       ${backupFact(t('backupRestoreArchive'), backup.path || '—')}
       ${backupFact(t('backupRestoreReplaced'), String((result.restored || []).length))}
-    </div>`
+    </div>
+    ${result.ledgerRepaired ? `<p class="hint">${esc(t('backupLedgerRepaired'))}</p>` : ''}`
   }
 
   async function restoreBackup(path) {
@@ -1776,6 +1815,10 @@
         body: JSON.stringify({ path, confirm: input.value.trim() })
       })
       status.innerHTML = backupRestoreResultMarkup(result)
+      const foot = el('backupFootNote')
+      if (foot) foot.textContent = t('backupRestoredNote')
+      const currentLabel = el('backupCurrentLabel')
+      if (currentLabel) currentLabel.textContent = t('backupCurrentBefore')
       button.remove()
     } catch (error) {
       status.innerHTML = `<div class="backup-loading fail"><strong>${esc(t('backupRestoreFailed'))}</strong><span>${esc(error.message)}</span></div>`

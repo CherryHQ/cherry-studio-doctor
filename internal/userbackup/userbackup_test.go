@@ -236,6 +236,96 @@ func TestInspectWarnsAboutAnotherPlatform(t *testing.T) {
 	}
 }
 
+func TestInspectAllowsRepairableFork(t *testing.T) {
+	fixture := newFixture(t)
+	dbPath := makeDatabase(t, fixture.chain)
+	handle, err := sqlitex.OpenReadWrite(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handle.SQL.Exec("UPDATE __drizzle_migrations SET hash = 'stale'"); err != nil {
+		t.Fatal(err)
+	}
+	handle.Close()
+	archivePath := filepath.Join(t.TempDir(), "fork.zip")
+	writeBackup(t, archivePath, metadata(7, "linux", true), dbPath, true)
+
+	report := inspectFixture(t, fixture, archivePath)
+	if !report.Restorable {
+		t.Fatalf("blockers = %+v", report.Blockers)
+	}
+	if !report.Database.Chain.Checked || report.Database.Chain.Status != "fork" || !report.Database.Chain.Repairable {
+		t.Fatalf("chain = %+v", report.Database.Chain)
+	}
+	if !hasCategory(report.Warnings, "backup-chain") {
+		t.Fatalf("warnings = %+v", report.Warnings)
+	}
+}
+
+func TestInspectRejectsUnrepairableFork(t *testing.T) {
+	fixture := newFixture(t)
+	dbPath := filepath.Join(t.TempDir(), "fork.sqlite")
+	handle, err := sqlitex.OpenReadWrite(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handle.SQL.Exec("CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, hash text NOT NULL, created_at numeric NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handle.SQL.Exec("INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('stale', 1)"); err != nil {
+		t.Fatal(err)
+	}
+	handle.Close()
+	archivePath := filepath.Join(t.TempDir(), "fork-missing.zip")
+	writeBackup(t, archivePath, metadata(7, "linux", true), dbPath, true)
+
+	report := inspectFixture(t, fixture, archivePath)
+	if report.Restorable {
+		t.Fatal("a fork missing expected objects must not be restorable")
+	}
+	if !hasCategory(report.Blockers, "backup-chain") {
+		t.Fatalf("blockers = %+v", report.Blockers)
+	}
+}
+
+func TestInspectDoesNotWarnAboutFutureMigrations(t *testing.T) {
+	fixture := newFixture(t)
+	writeSecondMigration(t, fixture.chain)
+	dbPath := makeDatabase(t, fixture.chain)
+	archivePath := filepath.Join(t.TempDir(), "older.zip")
+	writeBackup(t, archivePath, metadata(7, "linux", true), dbPath, true)
+
+	report := inspectFixture(t, fixture, archivePath)
+	if !report.Restorable {
+		t.Fatalf("blockers = %+v", report.Blockers)
+	}
+	if report.Database.Chain.Status != "prefix" || report.Database.Chain.Applied != 1 || report.Database.Chain.Bundled != 2 {
+		t.Fatalf("chain = %+v", report.Database.Chain)
+	}
+	if hasCategory(report.Warnings, "backup-schema") {
+		t.Fatalf("an older backup must not warn about migrations it has not reached: %+v", report.Warnings)
+	}
+}
+
+func writeSecondMigration(t *testing.T, folder string) {
+	t.Helper()
+	const sql = "CREATE TABLE note (id INTEGER PRIMARY KEY);"
+	if err := os.WriteFile(filepath.Join(folder, "0001_note.sql"), []byte(sql), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	journal, _ := json.Marshal(map[string]any{
+		"version": "7",
+		"dialect": "sqlite",
+		"entries": []map[string]any{
+			{"idx": 0, "tag": "0000_probe", "when": 1700000000000, "breakpoints": true},
+			{"idx": 1, "tag": "0001_note", "when": 1700000001000, "breakpoints": true},
+		},
+	})
+	if err := os.WriteFile(filepath.Join(folder, "meta", "_journal.json"), journal, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDiscoverReadsPreference(t *testing.T) {
 	userData := filepath.Join(t.TempDir(), "CherryStudio")
 	dbPath := paths.Database(userData)

@@ -77,11 +77,12 @@ type Resource struct {
 // ChainView reports how the backup database's migration ledger compares with
 // the chain bundled in the installed app.
 type ChainView struct {
-	Checked bool   `json:"checked"`
-	Status  string `json:"status"`
-	Applied int    `json:"applied"`
-	Bundled int    `json:"bundled"`
-	Detail  string `json:"detail,omitempty"`
+	Checked    bool   `json:"checked"`
+	Status     string `json:"status"`
+	Applied    int    `json:"applied"`
+	Bundled    int    `json:"bundled"`
+	Repairable bool   `json:"repairable,omitempty"`
+	Detail     string `json:"detail,omitempty"`
 }
 
 // DatabaseView summarizes the SQLite file inside the backup.
@@ -534,26 +535,40 @@ func inspectChain(db *sql.DB, options Options, report *Report) ChainView {
 	view.Bundled = len(chain.Entries)
 	switch chain.Status {
 	case migrationchain.StatusPrefix:
-		missing, err := missingObjects(db, chain)
-		if err != nil {
-			report.Warnings = append(report.Warnings, finding("backup-schema", model.SeverityWarning,
-				"The backup schema could not be fully compared with the bundled chain.", err.Error()))
-		} else if len(missing) > 0 {
-			report.Warnings = append(report.Warnings, finding("backup-schema", model.SeverityWarning,
-				fmt.Sprintf("The backup ledger claims migrations whose objects are missing (%s).", strings.Join(limit(missing, 5), ", "))))
+		applied := len(chain.Ledger)
+		if applied > 0 && applied <= len(chain.Entries) {
+			missing, err := missingObjects(db, chain.Entries[:applied])
+			if err != nil {
+				report.Warnings = append(report.Warnings, finding("backup-schema", model.SeverityWarning,
+					"The backup schema could not be fully compared with the bundled chain.", err.Error()))
+			} else if len(missing) > 0 {
+				report.Warnings = append(report.Warnings, finding("backup-schema", model.SeverityWarning,
+					fmt.Sprintf("The backup ledger records migrations whose objects are missing (%s); Cherry Studio may fail to start after the restore.", strings.Join(limit(missing, 5), ", "))))
+			}
 		}
 	case migrationchain.StatusAhead:
 		report.Blockers = append(report.Blockers, finding("backup-chain", model.SeverityError,
 			"The backup was migrated by a newer build and cannot be restored by this app."))
 	case migrationchain.StatusFork:
-		report.Blockers = append(report.Blockers, finding("backup-chain", model.SeverityError,
-			"The backup migration chain diverges from the installed app."))
+		missing, err := missingObjects(db, chain.Entries)
+		switch {
+		case err != nil:
+			report.Blockers = append(report.Blockers, finding("backup-chain", model.SeverityError,
+				"The backup migration chain diverges from the installed app, and its schema could not be verified.", err.Error()))
+		case len(missing) > 0:
+			report.Blockers = append(report.Blockers, finding("backup-chain", model.SeverityError,
+				fmt.Sprintf("The backup migration chain diverges from the installed app and %d expected object(s) are missing (%s).", len(missing), strings.Join(limit(missing, 5), ", "))))
+		default:
+			view.Repairable = true
+			report.Warnings = append(report.Warnings, finding("backup-chain", model.SeverityWarning,
+				"The backup migration ledger diverges from the installed app, but its schema matches. Doctor will rewrite the ledger during the restore, before startup verification."))
+		}
 	}
 	return view
 }
 
-func missingObjects(db *sql.DB, chain migrationchain.View) ([]string, error) {
-	return migrationchain.MissingObjects(db, chain.Entries)
+func missingObjects(db *sql.DB, entries []migrationchain.Entry) ([]string, error) {
+	return migrationchain.MissingObjects(db, entries)
 }
 
 func inspectCurrent(options Options, report *Report) *CurrentView {

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/CherryHQ/cherry-studio-doctor/internal/backup"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/migrationchain"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/preflight"
@@ -41,7 +42,11 @@ type RestoreResult struct {
 	Database    *DatabaseView       `json:"database,omitempty"`
 	Verified    bool                `json:"verified"`
 	Boot        string              `json:"boot,omitempty"`
-	FinishedAt  string              `json:"finishedAt"`
+	// LedgerRepaired reports the model-free repair of a forked migration
+	// ledger that the restored schema already satisfies.
+	LedgerRepaired   bool   `json:"ledgerRepaired,omitempty"`
+	LedgerMigrations int    `json:"ledgerMigrations,omitempty"`
+	FinishedAt       string `json:"finishedAt"`
 }
 
 // ConfirmationPhrase is the exact text a user types before a restore. English
@@ -166,12 +171,18 @@ func Restore(options RestoreOptions) (*RestoreResult, error) {
 	if quick != "ok" {
 		return nil, rollback("the restored database failed its integrity check: " + quick)
 	}
+	ledgerRepaired, ledgerMigrations, err := reconcileRestoredChain(options)
+	if err != nil {
+		return nil, rollback(err.Error())
+	}
 
 	result := &RestoreResult{
-		ArchivePath: options.ArchivePath,
-		Backup:      raw,
-		Restored:    swapNames(swaps),
-		FinishedAt:  model.Now(),
+		ArchivePath:      options.ArchivePath,
+		Backup:           raw,
+		Restored:         swapNames(swaps),
+		LedgerRepaired:   ledgerRepaired,
+		LedgerMigrations: ledgerMigrations,
+		FinishedAt:       model.Now(),
 	}
 	if report.Database != nil {
 		view := *report.Database
@@ -207,6 +218,44 @@ func Restore(options RestoreOptions) (*RestoreResult, error) {
 	result.Verified = true
 	cleanup()
 	return result, nil
+}
+
+// reconcileRestoredChain applies the model-free ledger repair when a restored
+// backup's schema already satisfies the chain bundled with the installed app.
+func reconcileRestoredChain(options RestoreOptions) (bool, int, error) {
+	if options.Executable == "" {
+		return false, 0, nil
+	}
+	folder, err := migrationchain.Locate(options.Platform, options.Executable)
+	if err != nil {
+		return false, 0, nil
+	}
+	handle, err := sqlitex.OpenSnapshot(options.DBPath)
+	if err != nil {
+		return false, 0, fmt.Errorf("the restored database cannot be opened: %w", err)
+	}
+	view, err := migrationchain.Inspect(handle.SQL, folder)
+	handle.Close()
+	if err != nil {
+		return false, 0, nil
+	}
+	switch view.Status {
+	case migrationchain.StatusAhead:
+		return false, 0, errors.New("the restored database was migrated by a newer Cherry Studio; update the app and restore again")
+	case migrationchain.StatusFork:
+		ok, missing, err := migrationchain.ContainsSnapshot(options.DBPath, view.Entries)
+		if err != nil {
+			return false, 0, fmt.Errorf("the restored database schema could not be verified: %w", err)
+		}
+		if !ok {
+			return false, 0, fmt.Errorf("the restored database migration chain diverges and %d expected object(s) are missing (%s)", len(missing), strings.Join(limit(missing, 5), ", "))
+		}
+		if _, err := migrationchain.RewriteLedger(options.DBPath, view.Entries); err != nil {
+			return false, 0, fmt.Errorf("the restored database migration ledger could not be rewritten: %w", err)
+		}
+		return true, len(view.Entries), nil
+	}
+	return false, 0, nil
 }
 
 func assertUnlocked(dbPath string) error {

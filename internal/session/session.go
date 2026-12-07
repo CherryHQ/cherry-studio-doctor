@@ -306,7 +306,7 @@ func (s *Session) RestoreBackup(archivePath, confirm string) (*userbackup.Restor
 		return nil, err
 	}
 	if !s.restoreMu.TryLock() {
-		return nil, errors.New("another restore is already running")
+		return nil, errors.New("another restore or repair is already running")
 	}
 	defer s.restoreMu.Unlock()
 
@@ -347,8 +347,70 @@ func (s *Session) RestoreBackup(archivePath, confirm string) (*userbackup.Restor
 		s.addActivity(Activity{Kind: "error", Summary: err.Error(), OK: false})
 		return nil, err
 	}
-	s.addActivity(Activity{Kind: "step", Summary: s.text("The backup was restored and Cherry Studio was verified", "备份已恢复，Cherry Studio 已通过启动验证"), OK: true})
+	if result.LedgerRepaired {
+		s.addActivity(Activity{Kind: "step", Summary: fmt.Sprintf(s.text(
+			"The restored backup's migration ledger was rewritten to the %d bundled migrations",
+			"已把恢复后备份的迁移记录重写为内置的 %d 条迁移",
+		), result.LedgerMigrations), OK: true})
+	}
+	if result.Verified {
+		s.addActivity(Activity{Kind: "step", Summary: s.text("The backup was restored and Cherry Studio was verified", "备份已恢复，Cherry Studio 已通过启动验证"), OK: true})
+	} else {
+		s.addActivity(Activity{Kind: "step", Summary: s.text("The backup was restored; startup verification was skipped", "备份已恢复；启动验证已跳过"), OK: true})
+	}
+	s.resetAfterRestore(userData, result)
 	return result, nil
+}
+
+// resetAfterRestore discards every plan derived from the replaced database;
+// keeping one would let the next Start rewrite the new database with stale state.
+func (s *Session) resetAfterRestore(userData string, result *userbackup.RestoreResult) {
+	s.mu.Lock()
+	s.userData = userData
+	s.dbPath = filepath.Join(userData, "Data", "cherrystudio.sqlite")
+	s.recovery = nil
+	s.recoveryApply = nil
+	s.busy = nil
+	s.permissions = nil
+	s.journal = nil
+	s.journalTried = false
+	s.migration = nil
+	s.interrupted = nil
+	s.candidates = nil
+	s.views = nil
+	s.attempts = nil
+	s.recommended = ""
+	s.selected = ""
+	s.backup = nil
+	s.ledger = nil
+	s.outcome = ""
+	s.summary = ""
+	s.reportPath = ""
+	s.rollbackAt = ""
+	s.appliedAt = ""
+	s.lastError = ""
+	s.failureKind = ""
+	s.failureDetail = ""
+	s.startedAt = ""
+	s.finishedAt = ""
+	s.startup = result.Boot
+	evidence := result.ArchivePath
+	if result.Backup != nil && result.Backup.Path != "" {
+		evidence = result.Backup.Path
+	}
+	s.findings = []model.Finding{{
+		Category: "restore-complete",
+		Severity: model.SeverityInfo,
+		Summary:  s.text("The selected backup replaced the previous data.", "所选备份已替换原有数据。"),
+		Evidence: evidence,
+	}}
+	if result.Verified {
+		s.phase = PhaseHealthy
+	} else {
+		s.phase = PhaseInit
+	}
+	s.mu.Unlock()
+	s.emit()
 }
 
 func (s *Session) resolveUserData() string {
@@ -1420,6 +1482,10 @@ func (s *Session) validRisk(provided string) bool {
 }
 
 func (s *Session) Start(ctx context.Context, request StartRequest) error {
+	if !s.restoreMu.TryLock() {
+		return errors.New("a backup restore is already running")
+	}
+	defer s.restoreMu.Unlock()
 	s.runMu.Lock()
 	if s.running {
 		s.runMu.Unlock()

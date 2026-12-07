@@ -208,6 +208,9 @@ func runRestore(opts options, home string, platform paths.Platform) error {
 		fmt.Printf("  replaced %s\n", name)
 	}
 	fmt.Printf("Recovery archive: %s\n", result.Backup.Path)
+	if result.LedgerRepaired {
+		fmt.Printf("Migration ledger rewritten: %d bundled migration(s)\n", result.LedgerMigrations)
+	}
 	fmt.Println(result.Boot)
 	return nil
 }
@@ -283,7 +286,11 @@ func printBackupReport(report *userbackup.Report) {
 	if report.Database != nil {
 		fmt.Printf("Database: %s, quick_check %s, migrations %d\n", formatBytes(report.Database.Size), report.Database.QuickCheck, report.Database.Migrations)
 		if report.Database.Chain.Checked {
-			fmt.Printf("  chain: %s (%d/%d applied)\n", report.Database.Chain.Status, report.Database.Chain.Applied, report.Database.Chain.Bundled)
+			repair := ""
+			if report.Database.Chain.Repairable {
+				repair = ", repairable during restore"
+			}
+			fmt.Printf("  chain: %s (%d/%d applied%s)\n", report.Database.Chain.Status, report.Database.Chain.Applied, report.Database.Chain.Bundled, repair)
 		} else {
 			fmt.Printf("  chain: not compared (%s)\n", report.Database.Chain.Detail)
 		}
