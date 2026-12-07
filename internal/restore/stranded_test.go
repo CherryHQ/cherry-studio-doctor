@@ -409,3 +409,29 @@ func TestApplyStrandedReversesAppliedFileResources(t *testing.T) {
 		t.Fatal("undo did not restore the original journal")
 	}
 }
+
+func TestReverseResourcesKeepsUntouchedLiveDataOnFailure(t *testing.T) {
+	e := newStrandedEnv(t)
+	live := filepath.Join(e.userData, "IndexedDB")
+	if err := os.MkdirAll(live, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(live, "keep.txt")
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(e.userData, "restore-staging", e.restoreID, "resources", "IndexedDB")
+	missingAside := filepath.Join(e.userData, "restore-staging", e.restoreID, "aside", "IndexedDB")
+	e.writeJournal(t, func(doc map[string]any) {
+		doc["fileResources"] = []any{
+			map[string]any{"kind": "overwrite", "stagingPath": relativeTo(t, e.userData, staging), "livePath": relativeTo(t, e.userData, live), "asidePath": relativeTo(t, e.userData, missingAside)},
+			map[string]any{"kind": "overwrite", "stagingPath": "../escape", "livePath": "IndexedDB"},
+		}
+	})
+	if _, err := reverseResources(StrandedPlan{UserData: e.userData}); err == nil {
+		t.Fatal("expected the path escape to fail the reversal")
+	}
+	if got, err := os.ReadFile(keep); err != nil || string(got) != "keep" {
+		t.Fatalf("untouched live data was modified: %q, %v", got, err)
+	}
+}

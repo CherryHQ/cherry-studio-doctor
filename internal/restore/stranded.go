@@ -349,6 +349,9 @@ func undoResourceReversals(applied []reversedResource) {
 			}
 			continue
 		}
+		if !entry.applied {
+			continue
+		}
 		if !exists(entry.staging) {
 			_ = os.RemoveAll(entry.live)
 			continue
