@@ -14,7 +14,7 @@ cherry-studio-doctor --user-data "<用户数据目录>" --executable "<Cherry St
 
 ## 预览并恢复备份
 
-即使应用无法启动，也可以检查和恢复已有的 Cherry Studio 备份。在起始页选择 **预览本机备份**（菜单中也有同一入口），或直接运行：
+即使应用无法启动，也可以检查和恢复已有的 Cherry Studio 备份。从右上角 ⋯ 菜单选择 **从备份中恢复**，或直接运行：
 
 ```sh
 cherry-studio-doctor inspect --list-backups

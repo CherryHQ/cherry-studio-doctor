@@ -46,7 +46,7 @@
       healthyTitle: 'Cherry Studio 可以正常启动',
       healthyDesc: '启动检查已通过，没有发现需要修复的启动问题。',
       healthyContinue: '仍然检查并修复',
-      backupOpen: '预览本机备份',
+      backupOpen: '从备份中恢复',
       backupPreviewTitle: '从备份恢复预览',
       backupSub: '先只读校验，恢复前需要确认',
       backupIntro:
@@ -391,7 +391,7 @@
       healthyTitle: 'Cherry Studio starts normally',
       healthyDesc: 'The startup check passed and found no startup problem to repair.',
       healthyContinue: 'Check and repair anyway',
-      backupOpen: 'Preview local backups',
+      backupOpen: 'Restore from backup',
       backupPreviewTitle: 'Backup restore preview',
       backupSub: 'Validated first; restoring needs confirmation',
       backupIntro:
@@ -1029,7 +1029,6 @@
           ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}
           ${esc(t('start'))}
         </button>
-        <button class="button secondary" type="button" data-open-backup>${esc(t('backupOpen'))}</button>
       </div>
     </section>`
   }
@@ -1893,11 +1892,6 @@
   function bind() {
     document.querySelectorAll('.quit-service').forEach((button) => {
       button.addEventListener('click', quitService)
-    })
-    document.querySelectorAll('[data-open-backup]').forEach((button) => {
-      button.addEventListener('click', () => {
-        void openBackupDialog()
-      })
     })
     const noticeLink = el('noticeLink')
     if (noticeLink) {

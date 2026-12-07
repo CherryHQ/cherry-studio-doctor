@@ -14,7 +14,7 @@ cherry-studio-doctor --user-data "<user data dir>" --executable "<Cherry Studio 
 
 ## Preview and restore a backup
 
-An existing Cherry Studio backup can be checked and restored even while the app cannot start. Choose **Preview local backups** on the start screen (the same entry is in the menu), or run:
+An existing Cherry Studio backup can be checked and restored even while the app cannot start. Choose **Restore from backup** from the ⋯ menu, or run:
 
 ```sh
 cherry-studio-doctor inspect --list-backups
