@@ -29,6 +29,11 @@ func probePath(path string) error {
 	if !info.IsDir() {
 		return exclusiveOpen(path)
 	}
+	// A directory handle also blocks the swap, and it cannot be found by
+	// walking the files below it.
+	if err := exclusiveOpen(path); err != nil {
+		return err
+	}
 	return filepath.WalkDir(path, func(child string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil || entry.IsDir() || !entry.Type().IsRegular() {
 			return nil

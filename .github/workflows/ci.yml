@@ -54,3 +54,16 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
         run: go build -trimpath -buildvcs=false -ldflags "-s -w" -o "dist/${{ matrix.asset }}" .
+
+  # The restore probe relies on Windows share-mode semantics that cannot be
+  # exercised on the Linux runner, so its tests run on a real Windows host.
+  probe-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Windows lock probe
+        run: go test ./internal/userbackup -run 'TestProbe' -v
