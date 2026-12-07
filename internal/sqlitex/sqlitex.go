@@ -114,6 +114,11 @@ func ProbeWrite(path string) (bool, error) {
 	return false, nil
 }
 
+// IsBusy reports whether err is SQLite's busy/locked error.
+func IsBusy(err error) bool {
+	return err != nil && isBusy(err)
+}
+
 func isBusy(err error) bool {
 	text := strings.ToLower(err.Error())
 	return strings.Contains(text, "database is locked") || strings.Contains(text, "database is busy")

@@ -11,3 +11,15 @@ type LockedError struct {
 func (e *LockedError) Error() string { return "the data is locked by another process: " + e.Path }
 
 func (e *LockedError) Unwrap() error { return e.Err }
+
+// ProbeError reports that the live database could not be checked for a
+// competing writer for a reason other than an active lock, such as a
+// permission or I/O failure.
+type ProbeError struct {
+	Path string
+	Err  error
+}
+
+func (e *ProbeError) Error() string { return "could not check the live database: " + e.Err.Error() }
+
+func (e *ProbeError) Unwrap() error { return e.Err }

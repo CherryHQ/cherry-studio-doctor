@@ -105,7 +105,10 @@ func Restore(options RestoreOptions) (*RestoreResult, error) {
 		return nil, fmt.Errorf("the live database is missing; run diagnosis to recover it first")
 	}
 	if err := assertUnlocked(options.DBPath); err != nil {
-		return nil, &LockedError{Path: options.DBPath, Err: err}
+		if sqlitex.IsBusy(err) {
+			return nil, &LockedError{Path: options.DBPath, Err: err}
+		}
+		return nil, &ProbeError{Path: options.DBPath, Err: err}
 	}
 
 	workRoot := filepath.Join(options.UserData, ".doctor-restore", model.Stamp())
@@ -361,9 +364,14 @@ func extractFile(file *zip.File, target string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, source); err != nil {
+	written, err := io.Copy(out, io.LimitReader(source, maxDatabase+1))
+	if err != nil {
 		out.Close()
 		return err
+	}
+	if written > maxDatabase {
+		out.Close()
+		return fmt.Errorf("backup entry exceeds the restore limit: %s", file.Name)
 	}
 	return out.Close()
 }
