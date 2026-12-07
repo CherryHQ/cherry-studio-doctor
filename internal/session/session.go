@@ -15,6 +15,7 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/agent"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/backup"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/cleanup"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/diagnostics"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/fileperm"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/jobs"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/ledger"
@@ -79,6 +80,9 @@ type Config struct {
 	// SkipBootCheck marks a launch from the app's startup-failure screen, where
 	// relaunching the app would only replay the same failure.
 	SkipBootCheck bool
+
+	// Version is the Doctor build version reported with diagnostics uploads.
+	Version string
 }
 
 type CandidateView struct {
@@ -123,7 +127,7 @@ type Activity struct {
 
 // NoticeVersion identifies the informed-use notice shown on the start screen.
 // Bump it whenever the notice text or the disclosed behavior changes.
-const NoticeVersion = "notice-v1"
+const NoticeVersion = "notice-v2"
 
 type noticeState struct {
 	Version        string `json:"version"`
@@ -181,6 +185,7 @@ type Snapshot struct {
 	Busy           *occupancy.View     `json:"busy,omitempty"`
 	Permissions    *fileperm.View      `json:"permissions,omitempty"`
 	Journal        *sqliterepair.View  `json:"journal,omitempty"`
+	Upload         *DiagnosticsView    `json:"upload,omitempty"`
 	// ModelFree is set when a fixed repair branch was selected, so the UI and
 	// headless mode do not require a model or API key.
 	ModelFree     bool   `json:"modelFree,omitempty"`
@@ -189,6 +194,16 @@ type Snapshot struct {
 	FailureKind   string `json:"failureKind,omitempty"`
 	FailureDetail string `json:"failureDetail,omitempty"`
 	Version       int    `json:"version"`
+}
+
+// DiagnosticsView is the explicit, opt-in upload state shown after a repair
+// fails. Available never means sent: the UI must collect consent first.
+type DiagnosticsView struct {
+	Available bool   `json:"available"`
+	Status    string `json:"status,omitempty"`
+	Error     string `json:"error,omitempty"`
+	ReportID  string `json:"reportId,omitempty"`
+	ReportURL string `json:"reportUrl,omitempty"`
 }
 
 type migrationPlan struct {
@@ -240,6 +255,13 @@ type Session struct {
 	interrupted   *jobs.View
 	noticeAck     bool
 
+	uploadClient    *diagnostics.Client
+	uploadMu        sync.Mutex
+	uploadStatus    string
+	uploadError     string
+	uploadReportID  string
+	uploadReportURL string
+
 	subscribers map[chan []byte]struct{}
 	broadcast   chan struct{}
 
@@ -269,12 +291,13 @@ func New(cfg Config) (*Session, error) {
 		return nil, err
 	}
 	s := &Session{
-		cfg:         cfg,
-		secrets:     redact.New(),
-		phase:       PhaseInit,
-		noticeAck:   noticeAcknowledgedAt(cfg.Home),
-		subscribers: map[chan []byte]struct{}{},
-		broadcast:   make(chan struct{}, 1),
+		cfg:          cfg,
+		secrets:      redact.New(),
+		phase:        PhaseInit,
+		uploadClient: diagnostics.DefaultClient(),
+		noticeAck:    noticeAcknowledgedAt(cfg.Home),
+		subscribers:  map[chan []byte]struct{}{},
+		broadcast:    make(chan struct{}, 1),
 	}
 	s.registry = providers.LoadRegistry("")
 	return s, nil
@@ -411,6 +434,10 @@ func (s *Session) resetAfterRestore(userData string, result *userbackup.RestoreR
 	s.failureDetail = ""
 	s.startedAt = ""
 	s.finishedAt = ""
+	s.uploadStatus = ""
+	s.uploadError = ""
+	s.uploadReportID = ""
+	s.uploadReportURL = ""
 	s.startup = result.Boot
 	evidence := result.ArchivePath
 	if result.Backup != nil && result.Backup.Path != "" {
@@ -531,6 +558,10 @@ func (s *Session) clearFailure() {
 	s.mu.Lock()
 	s.failureKind = ""
 	s.failureDetail = ""
+	s.uploadStatus = ""
+	s.uploadError = ""
+	s.uploadReportID = ""
+	s.uploadReportURL = ""
 	s.mu.Unlock()
 }
 
@@ -634,6 +665,7 @@ func (s *Session) snapshotLocked() Snapshot {
 		Busy:           busy,
 		Permissions:    permissions,
 		Journal:        journal,
+		Upload:         s.diagnosticsViewLocked(),
 		ModelFree:      modelFree,
 		StartedAt:      s.startedAt,
 		Error:          s.lastError,

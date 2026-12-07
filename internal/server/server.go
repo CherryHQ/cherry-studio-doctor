@@ -74,6 +74,7 @@ func (s *Server) Start() (string, error) {
 	mux.HandleFunc("/api/rollback", s.protect(s.handleRollback))
 	mux.HandleFunc("/api/cleanup", s.protect(s.handleCleanup))
 	mux.HandleFunc("/api/report", s.protect(s.handleReport))
+	mux.HandleFunc("/api/diagnostics/upload", s.protect(s.handleDiagnosticsUpload))
 	mux.HandleFunc("/api/backups", s.protect(s.handleBackups))
 	mux.HandleFunc("/api/backups/inspect", s.protect(s.handleBackupInspect))
 	mux.HandleFunc("/api/backups/restore", s.protect(s.handleBackupRestore))

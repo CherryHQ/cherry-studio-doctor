@@ -116,6 +116,7 @@ func run(args []string) error {
 		Headless:      opts.headless,
 		ParentPID:     opts.parentPID,
 		LaunchReason:  opts.reason,
+		Version:       version,
 
 		BootCheckSeconds: opts.bootSeconds,
 		SkipBootCheck:    opts.skipBootCheck,

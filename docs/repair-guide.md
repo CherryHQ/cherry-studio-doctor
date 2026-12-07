@@ -67,6 +67,14 @@ A crash can leave jobs recorded as running after the process that owned them is 
 
 Doctor only runs after Cherry Studio has exited and holds the database itself, so a row still marked running belongs to no live process. Doctor creates a backup, marks those rows as cancelled with a `JOB_CANCELLED` error, and starts Cherry Studio to confirm. On failure or cancellation the exact previous rows are restored. Pending and delayed jobs are counted but not changed. No model is used.
 
+## Send diagnostics to the team
+
+If Doctor could not repair the installation, the result page offers an optional upload. Nothing is sent until you tick the consent box and choose **Upload**, and the card appears only after a failed or rolled-back run.
+
+The archive contains the repair report, the checks Doctor performed, the Doctor environment (version, system, language), the repair steps and their results, and the backup checksums. It does not contain database contents, chat records, original application logs, or account tokens. Secret values are removed and your home directory is replaced with `~`, but the report can still mention local paths or error messages, so review the downloaded report first if you are unsure.
+
+Doctor signs the archive and sends it to Cherry Studio's diagnostics service, which returns a report ID you can quote to support. Without your consent, nothing leaves the machine.
+
 ## If something goes wrong
 
 - The backup archive and the session directory are shown on the result page and in the report. Keep the report if you need support.

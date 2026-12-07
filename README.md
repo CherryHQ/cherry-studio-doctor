@@ -55,6 +55,12 @@ cherry-studio-doctor restore --backup-file "/path/to/cherry-studio.2026120712000
 
 Discovery reads `data.backup.local.dir` from the live preference table.
 
+## Diagnostics upload
+
+After a failed or rolled-back repair, the result page can send a redacted Doctor archive to Cherry Studio's diagnostics service. Nothing is sent unless the user ticks the consent box and presses **Upload**; the card is hidden when the build has no signing secret or the repair did not fail.
+
+The archive carries the repair report, findings, Doctor environment, session steps, and backup checksums. Database contents, chat records, original logs, and account tokens are not included; secret values are stripped and the home directory is replaced with `~` before the ZIP is built. The client secret is injected at build time as `MAIN_VITE_CHERRYAI_CLIENT_SECRET` through Go ldflags — Doctor never reads it from disk at runtime — and the signed request follows the app's schemaVersion 2 diagnostics contract.
+
 ## Build
 
 The `go` directive in `go.mod` pins the toolchain. Builds set `CGO_ENABLED=0`; SQLite comes from the pure-Go `modernc.org/sqlite` driver, so no C toolchain is needed.
@@ -102,6 +108,7 @@ When the repository has Apple signing secrets, the macOS binaries are signed wit
 - The server binds `127.0.0.1` on an ephemeral port. Every API request requires a 32-byte token delivered in the URL fragment and sent as `Authorization: Bearer`; the server checks `Host`/`Origin`, sends no CORS headers, never logs the token, and serves the embedded UI under a strict CSP.
 - The agent has no shell. File and SQL tools are confined to the user data directory and a sandbox copy; the live database changes only through `commit_fix` after `quick_check`. Paths are canonicalized and SQL is single-statement.
 - API keys are read from the database and never sent to the model; they are redacted from the trace, report, logs, and UI. `agent-trace.jsonl` is written `0600`.
+- Diagnostics upload is consent-gated: a failed or rolled-back run shows the disclosure, and the signed request is only sent after an explicit checkbox confirmation.
 - The verified backup is the recovery boundary. Files created outside the backed-up scope cannot be restored.
 
 ## License

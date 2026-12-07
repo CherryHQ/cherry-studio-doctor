@@ -1749,3 +1749,70 @@ button:disabled {
     transition-duration: 0.01ms !important;
   }
 }
+
+.upload-card {
+  border-color: var(--info-border);
+}
+
+.upload-list {
+  margin: 0 0 14px;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.upload-list li + li {
+  margin-top: 6px;
+}
+
+.upload-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  cursor: pointer;
+}
+
+.upload-consent input {
+  margin: 2px 0 0;
+  accent-color: var(--brand-strong);
+}
+
+.upload-status {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.upload-status.ok {
+  background: var(--success-subtle);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.upload-status.bad {
+  background: var(--error-subtle);
+  border-color: var(--error-border);
+  color: var(--error);
+}
+
+.upload-status a {
+  color: inherit;
+  font-weight: 560;
+}
+
+.upload-card .inline-actions {
+  margin-top: 12px;
+}
+
+.upload-hint {
+  margin: 12px 0 0;
+  color: var(--tertiary);
+  font-size: 11.5px;
+}

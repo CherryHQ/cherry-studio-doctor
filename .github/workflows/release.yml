@@ -52,9 +52,17 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
+          CHERRYAI_CLIENT_SECRET: ${{ secrets.MAIN_VITE_CHERRYAI_CLIENT_SECRET }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${version}" -o "dist/${{ matrix.asset }}" .
+          if [ -z "${CHERRYAI_CLIENT_SECRET}" ]; then
+            echo "::error::MAIN_VITE_CHERRYAI_CLIENT_SECRET is not configured; diagnostics upload would be disabled"
+            exit 1
+          fi
+          case "${CHERRYAI_CLIENT_SECRET}" in
+            *[[:space:]]*) echo "::error::MAIN_VITE_CHERRYAI_CLIENT_SECRET must not contain whitespace"; exit 1 ;;
+          esac
+          go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${version} -X github.com/CherryHQ/cherry-studio-doctor/internal/diagnostics.clientSecret=${CHERRYAI_CLIENT_SECRET}" -o "dist/${{ matrix.asset }}" .
       - uses: actions/upload-artifact@v4
         with:
           name: raw-${{ matrix.asset }}

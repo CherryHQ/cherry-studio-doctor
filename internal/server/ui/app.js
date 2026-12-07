@@ -32,7 +32,7 @@
         },
         {
           title: '哪些数据会离开本机',
-          text: '只有使用 AI 修复时，Doctor 才会把诊断结果和模型读取的文件内容、查询结果发送给你选择的模型服务，发送前会替换其中的 API Key。聊天记录等其他内容不会被自动删减。除调用该模型服务外，Doctor 不会上传数据，也不会在修复时下载其他程序。'
+          text: '只有使用 AI 修复时，Doctor 才会把诊断结果和模型读取的文件内容、查询结果发送给你选择的模型服务，发送前会替换其中的 API Key。如果修复仍未成功，Doctor 会询问是否上传脱敏诊断包；只有你明确勾选并点击上传后，才会把修复报告、检查发现、运行环境、修复步骤和备份校验值发送给 Cherry Studio 团队，密钥会被移除。除此之外，Doctor 不会上传数据，也不会在修复时下载其他程序。'
         },
         {
           title: '会修改什么',
@@ -239,6 +239,19 @@
         '自动回滚失败，当前数据可能仍处于被修改的状态。请先下载报告并打开数据目录，在确认数据恢复前不要继续使用 Cherry Studio。',
       resultCancelled: '修复已取消',
       resultCancelledDetail: '已按你的要求停止，没有写入任何数据。',
+      uploadTitle: '上传诊断信息',
+      uploadDesc:
+        '修复没有成功。你可以把 Doctor 的脱敏诊断信息发送给 Cherry Studio 团队，帮助我们定位问题。只有勾选并点击上传后才会发送。',
+      uploadIncludes:
+        '包含：修复报告、检查发现、Doctor 运行环境（版本、系统、语言）、修复步骤与结果、备份校验值（SHA-256）。报告可能包含本地路径和错误信息；密钥与令牌会被移除，用户主目录会替换为 ~。',
+      uploadExcludes: '不包含：数据库内容、聊天记录、应用日志原文或账户令牌。',
+      uploadConsent: '我已阅读并同意上传上述诊断信息',
+      uploadButton: '上传诊断信息',
+      uploadRetry: '重试上传',
+      uploading: '正在上传…',
+      uploadDone: '已上传。报告编号：{{id}}',
+      uploadView: '查看报告',
+      uploadLocalHint: '你也可以随时下载本地报告；不点击上传就不会发送任何内容。',
       reason: '原因',
       conclusion: '结论',
       summary: '模型结论',
@@ -377,7 +390,7 @@
         },
         {
           title: 'What leaves this machine',
-          text: 'Only when you use AI repair does Doctor send the diagnosis and the file contents or query results the model reads to the model service you choose, with API keys replaced before sending. Other content, such as chat history, is not automatically trimmed. Apart from that model service, Doctor uploads nothing and downloads nothing during repair.'
+          text: 'Only when you use AI repair does Doctor send the diagnosis and the file contents or query results the model reads to the model service you choose, with API keys replaced before sending. If the repair still does not succeed, Doctor asks whether to upload a redacted diagnostics bundle; only after you explicitly tick the box and click upload does it send the repair report, findings, runtime details, steps, and backup checksum to the Cherry Studio team, with keys removed. Apart from those two cases, Doctor uploads nothing and downloads nothing during repair.'
         },
         {
           title: 'What it changes',
@@ -593,6 +606,19 @@
         'Automatic rollback failed, so the current data may still contain a partial change. Download the report and open the data folder; do not keep using Cherry Studio until you confirm the data is restored.',
       resultCancelled: 'Repair cancelled',
       resultCancelledDetail: 'Stopped as you asked; nothing was written to the database.',
+      uploadTitle: 'Send diagnostics',
+      uploadDesc:
+        'The repair did not succeed. You can send Doctor’s redacted diagnostics to the Cherry Studio team to help us find the cause. Nothing is sent until you tick the box and click upload.',
+      uploadIncludes:
+        'Includes: the repair report, findings, Doctor runtime details (version, platform, locale), repair steps and outcome, and the backup SHA-256. The report may contain local paths and error text; keys and tokens are removed, and your home directory is replaced with ~.',
+      uploadExcludes: 'Does not include: database contents, chat records, raw application logs, or account tokens.',
+      uploadConsent: 'I have read and agree to send the diagnostics above',
+      uploadButton: 'Upload diagnostics',
+      uploadRetry: 'Retry upload',
+      uploading: 'Uploading…',
+      uploadDone: 'Uploaded. Report ID: {{id}}',
+      uploadView: 'View report',
+      uploadLocalHint: 'You can always download the local report instead; nothing is sent unless you upload.',
       reason: 'Reason',
       conclusion: 'Conclusion',
       summary: 'Model summary',
@@ -736,6 +762,7 @@
   let lastPhase = ''
   let shuttingDown = false
   let backupBusy = false
+  let uploadConsent = false
 
   const el = (id) => document.getElementById(id)
   const t = (key) => (I18N[locale] && I18N[locale][key]) || I18N.en[key] || key
@@ -892,6 +919,7 @@
     if (phase !== lastPhase) {
       viewStep = null
       lastPhase = phase
+      if (!['failed', 'rolled-back'].includes(phase)) uploadConsent = false
     }
     const existingRisk = el('riskInput')
     const riskValue = existingRisk ? existingRisk.value : ''
@@ -967,6 +995,9 @@
             ? resultCard()
             : activityCard()
         )
+        if (['failed', 'rolled-back'].includes(phase) && state.failureKind !== 'cancelled' && state.upload?.available) {
+          blocks.push(uploadCard())
+        }
         break
     }
 
@@ -1654,6 +1685,55 @@
     </section>`
   }
 
+  function uploadCard() {
+    const upload = state.upload
+    if (!upload || !upload.available) return ''
+    const uploaded = upload.status === 'uploaded'
+    const uploading = upload.status === 'uploading'
+    const failed = upload.status === 'failed'
+    const consent = uploaded || uploading ? true : uploadConsent
+    const status = uploaded
+      ? `<div class="upload-status ok">${esc(t('uploadDone').replace('{{id}}', upload.reportId || ''))}${
+          upload.reportUrl
+            ? ` <a href="${esc(upload.reportUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('uploadView'))}</a>`
+            : ''
+        }</div>`
+      : failed
+        ? `<div class="upload-status bad">${esc(upload.error || t('requestFailed'))}</div>`
+        : ''
+    const consentRow = uploaded
+      ? ''
+      : `<label class="upload-consent">
+          <input type="checkbox" id="uploadConsent" ${consent ? 'checked' : ''} ${uploading ? 'disabled' : ''} />
+          <span>${esc(t('uploadConsent'))}</span>
+        </label>`
+    const action = uploaded
+      ? ''
+      : `<div class="inline-actions">
+          <button class="button small" id="uploadButton" ${consent && !uploading ? '' : 'disabled'}>
+            ${uploading ? '<span class="spinner"></span>' : ''}${esc(
+              uploading ? t('uploading') : failed ? t('uploadRetry') : t('uploadButton')
+            )}
+          </button>
+        </div>`
+    return `<section class="card upload-card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">${esc(t('uploadTitle'))}</h2>
+          <p class="card-desc">${esc(t('uploadDesc'))}</p>
+        </div>
+      </div>
+      <ul class="upload-list">
+        <li>${esc(t('uploadIncludes'))}</li>
+        <li>${esc(t('uploadExcludes'))}</li>
+      </ul>
+      ${status}
+      ${consentRow}
+      ${action}
+      <p class="upload-hint">${esc(t('uploadLocalHint'))}</p>
+    </section>`
+  }
+
   async function quitService() {
     if (!confirm(t('quitConfirm'))) return
     try {
@@ -2091,6 +2171,27 @@
           link.click()
           setTimeout(() => URL.revokeObjectURL(link.href), 3000)
         } catch (error) {
+          toast(error.message)
+        }
+      })
+    }
+
+    const consentBox = el('uploadConsent')
+    const uploadButton = el('uploadButton')
+    if (consentBox) {
+      consentBox.addEventListener('change', () => {
+        uploadConsent = consentBox.checked
+        if (uploadButton) uploadButton.disabled = !uploadConsent
+      })
+    }
+    if (uploadButton) {
+      uploadButton.addEventListener('click', async () => {
+        if (!uploadConsent) return
+        uploadButton.disabled = true
+        try {
+          await api('/api/diagnostics/upload', { method: 'POST', body: JSON.stringify({ consent: true }) })
+        } catch (error) {
+          uploadButton.disabled = false
           toast(error.message)
         }
       })

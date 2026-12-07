@@ -346,3 +346,34 @@ func openEvents(t *testing.T, server *Server) func() {
 		response.Body.Close()
 	}
 }
+
+func TestDiagnosticsUploadRequiresConsent(t *testing.T) {
+	server := startServer(t)
+
+	response, err := http.DefaultClient.Do(server.request(t, http.MethodPost, "/api/diagnostics/upload", strings.NewReader(`{}`), true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status without consent = %d", response.StatusCode)
+	}
+
+	response, err = http.DefaultClient.Do(server.request(t, http.MethodPost, "/api/diagnostics/upload", strings.NewReader(`{"consent":true}`), true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusConflict {
+		t.Fatalf("status without a failed run = %d", response.StatusCode)
+	}
+
+	response, err = http.DefaultClient.Do(server.request(t, http.MethodPost, "/api/diagnostics/upload", strings.NewReader(`{"consent":true}`), false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status without token = %d", response.StatusCode)
+	}
+}
