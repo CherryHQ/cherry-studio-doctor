@@ -1749,9 +1749,7 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 		return reason
 	}
 
-	s.phaseSet(PhaseVerify)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
-	verifyResult := s.verify(runCtx)
+	ok, verifyDetail := s.verifyRepair(runCtx)
 	if runCtx.Err() != nil {
 		detail := s.text("The repair was cancelled before verification finished.", "修复在验证完成前被取消。")
 		s.failWithRollback(detail)
@@ -1760,21 +1758,11 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	s.mu.Lock()
 	s.summary = strings.TrimSpace(s.summary)
 	s.mu.Unlock()
-	if !verifyResult.OK {
-		s.failWithRollback(verifyResult.Detail)
-		return errors.New(verifyResult.Detail)
+	if !ok {
+		s.failWithRollback(verifyDetail)
+		return errors.New(verifyDetail)
 	}
-	s.mu.Lock()
-	s.outcome = "succeeded"
-	s.finishedAt = model.Now()
-	if s.ledger != nil {
-		_ = s.ledger.Transition(ledger.Succeeded, nil)
-		_ = ledger.Save(s.ledger)
-	}
-	s.mu.Unlock()
-	s.phaseSet(PhaseSucceeded)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Repair verified", "修复已通过验证"), OK: true})
-	s.writeReport("succeeded")
+	s.succeedRepair("", s.text("Repair verified", "修复已通过验证"))
 	return nil
 }
 
@@ -1882,28 +1870,16 @@ func (s *Session) startRecovery(ctx context.Context) error {
 	)
 	s.mu.Unlock()
 
-	s.phaseSet(PhaseVerify)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
-	verifyResult := s.verify(ctx)
+	ok, detail := s.verifyRepair(ctx)
 	if ctx.Err() != nil {
 		s.failWithRollback(s.text("The recovery was cancelled before verification finished.", "恢复在验证完成前被取消。"))
 		return ctx.Err()
 	}
-	if !verifyResult.OK {
-		s.failWithRollback(verifyResult.Detail)
-		return errors.New(verifyResult.Detail)
+	if !ok {
+		s.failWithRollback(detail)
+		return errors.New(detail)
 	}
-	s.mu.Lock()
-	s.outcome = "succeeded"
-	s.finishedAt = model.Now()
-	if s.ledger != nil {
-		_ = s.ledger.Transition(ledger.Succeeded, nil)
-		_ = ledger.Save(s.ledger)
-	}
-	s.mu.Unlock()
-	s.phaseSet(PhaseSucceeded)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Recovery verified", "恢复已通过验证"), OK: true})
-	s.writeReport("succeeded")
+	s.succeedRepair("", s.text("Recovery verified", "恢复已通过验证"))
 	return nil
 }
 
@@ -1999,32 +1975,20 @@ func (s *Session) startBusy(ctx context.Context) error {
 	s.summary = fmt.Sprintf(s.text("Ended %d Cherry Studio process(es). The database was not modified.", "已结束 %d 个占用或残留的 Cherry Studio 进程。数据库没有被修改。"), ended)
 	s.mu.Unlock()
 
-	s.phaseSet(PhaseVerify)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
-	result := s.verify(ctx)
+	ok, detail := s.verifyRepair(ctx)
 	if ctx.Err() != nil {
 		return cancelled()
 	}
-	if !result.OK {
-		s.setFailure("not-applied", result.Detail)
-		s.markFailed(result.Detail)
+	if !ok {
+		s.setFailure("not-applied", detail)
+		s.markFailed(detail)
 		s.phaseSet(PhaseFailed)
-		s.addActivity(Activity{Kind: "error", Summary: result.Detail, OK: false})
+		s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
 		s.writeReport("failed")
-		return errors.New(result.Detail)
+		return errors.New(detail)
 	}
 
-	s.mu.Lock()
-	s.outcome = "succeeded"
-	s.finishedAt = model.Now()
-	if s.ledger != nil {
-		_ = s.ledger.Transition(ledger.Succeeded, nil)
-		_ = ledger.Save(s.ledger)
-	}
-	s.mu.Unlock()
-	s.phaseSet(PhaseSucceeded)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("The database is free and Cherry Studio started.", "数据库占用已解除，Cherry Studio 已启动。"), OK: true})
-	s.writeReport("succeeded")
+	s.succeedRepair("", s.text("The database is free and Cherry Studio started.", "数据库占用已解除，Cherry Studio 已启动。"))
 	return nil
 }
 
@@ -2133,27 +2097,14 @@ func (s *Session) startJournal(ctx context.Context) error {
 	s.summary = s.journalSummary(report)
 	s.mu.Unlock()
 
-	s.phaseSet(PhaseVerify)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
-	verifyResult := s.verify(ctx)
+	ok, detail := s.verifyRepair(ctx)
 	if ctx.Err() != nil {
 		return s.revertJournal(undo, "cancelled", s.text("The repair was cancelled before verification finished.", "修复在验证完成前被取消。"))
 	}
-	if !verifyResult.OK {
-		return s.revertJournal(undo, "not-applied", verifyResult.Detail)
+	if !ok {
+		return s.revertJournal(undo, "not-applied", detail)
 	}
-
-	s.mu.Lock()
-	s.outcome = "succeeded"
-	s.finishedAt = model.Now()
-	if s.ledger != nil {
-		_ = s.ledger.Transition(ledger.Succeeded, nil)
-		_ = ledger.Save(s.ledger)
-	}
-	s.mu.Unlock()
-	s.phaseSet(PhaseSucceeded)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("The database files were recovered and Cherry Studio started.", "数据库文件已回收，Cherry Studio 已启动。"), OK: true})
-	s.writeReport("succeeded")
+	s.succeedRepair("", s.text("The database files were recovered and Cherry Studio started.", "数据库文件已回收，Cherry Studio 已启动。"))
 	return nil
 }
 
@@ -2243,35 +2194,21 @@ func (s *Session) startMigration(ctx context.Context, plan migrationPlan) error 
 	}
 	s.markFixedApplied()
 
-	s.phaseSet(PhaseVerify)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
-	verifyResult := s.verify(ctx)
+	ok, detail := s.verifyRepair(ctx)
 	undo := func() error { return migrationchain.UndoLedger(dbPath, change) }
 	if ctx.Err() != nil {
 		return s.revertFixed(undo, "cancelled",
 			s.text("The repair was cancelled before verification finished.", "修复在验证完成前被取消。"),
 			s.text("The original migration ledger was restored.", "原始迁移记录已恢复。"))
 	}
-	if !verifyResult.OK {
-		return s.revertFixed(undo, "not-applied", verifyResult.Detail,
+	if !ok {
+		return s.revertFixed(undo, "not-applied", detail,
 			s.text("The original migration ledger was restored.", "原始迁移记录已恢复。"))
 	}
-
-	s.mu.Lock()
-	s.outcome = "succeeded"
-	s.summary = s.text(
+	s.succeedRepair(s.text(
 		"The migration ledger now matches the installed app, and Cherry Studio started.",
 		"迁移记录已与当前安装的应用一致，Cherry Studio 已启动。",
-	)
-	s.finishedAt = model.Now()
-	if s.ledger != nil {
-		_ = s.ledger.Transition(ledger.Succeeded, nil)
-		_ = ledger.Save(s.ledger)
-	}
-	s.mu.Unlock()
-	s.phaseSet(PhaseSucceeded)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Migration ledger verified", "迁移记录已通过验证"), OK: true})
-	s.writeReport("succeeded")
+	), s.text("Migration ledger verified", "迁移记录已通过验证"))
 	return nil
 }
 
@@ -2314,35 +2251,21 @@ func (s *Session) startInterrupted(ctx context.Context, view jobs.View) error {
 	}
 	s.markFixedApplied()
 
-	s.phaseSet(PhaseVerify)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
-	verifyResult := s.verify(ctx)
+	ok, detail := s.verifyRepair(ctx)
 	undo := func() error { return jobs.Restore(dbPath, previous) }
 	if ctx.Err() != nil {
 		return s.revertFixed(undo, "cancelled",
 			s.text("The repair was cancelled before verification finished.", "修复在验证完成前被取消。"),
 			s.text("The interrupted jobs were restored.", "中断任务已恢复原状。"))
 	}
-	if !verifyResult.OK {
-		return s.revertFixed(undo, "not-applied", verifyResult.Detail,
+	if !ok {
+		return s.revertFixed(undo, "not-applied", detail,
 			s.text("The interrupted jobs were restored.", "中断任务已恢复原状。"))
 	}
-
-	s.mu.Lock()
-	s.outcome = "succeeded"
-	s.summary = fmt.Sprintf(s.text(
+	s.succeedRepair(fmt.Sprintf(s.text(
 		"%d interrupted job(s) were cancelled, and Cherry Studio started.",
 		"已取消 %d 个中断的任务，Cherry Studio 已启动。",
-	), len(previous))
-	s.finishedAt = model.Now()
-	if s.ledger != nil {
-		_ = s.ledger.Transition(ledger.Succeeded, nil)
-		_ = ledger.Save(s.ledger)
-	}
-	s.mu.Unlock()
-	s.phaseSet(PhaseSucceeded)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Interrupted jobs cleared", "中断任务已清理"), OK: true})
-	s.writeReport("succeeded")
+	), len(previous)), s.text("Interrupted jobs cleared", "中断任务已清理"))
 	return nil
 }
 
@@ -2434,6 +2357,34 @@ func (s *Session) revertFixed(undo func() error, kind, detail, restored string) 
 	s.addActivity(Activity{Kind: "error", Summary: detail, OK: false})
 	s.writeReport("failed")
 	return errors.New(detail)
+}
+
+// verifyRepair runs the shared startup-verification step. Every repair path
+// reaches it with the same phase and activity text, then decides how to fail.
+func (s *Session) verifyRepair(ctx context.Context) (bool, string) {
+	s.phaseSet(PhaseVerify)
+	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
+	result := s.verify(ctx)
+	return result.OK, result.Detail
+}
+
+// succeedRepair records a verified repair. An empty summary keeps the one the
+// caller already set, which agent runs build incrementally.
+func (s *Session) succeedRepair(summary, done string) {
+	s.mu.Lock()
+	s.outcome = "succeeded"
+	if summary != "" {
+		s.summary = summary
+	}
+	s.finishedAt = model.Now()
+	if s.ledger != nil {
+		_ = s.ledger.Transition(ledger.Succeeded, nil)
+		_ = ledger.Save(s.ledger)
+	}
+	s.mu.Unlock()
+	s.phaseSet(PhaseSucceeded)
+	s.addActivity(Activity{Kind: "step", Summary: done, OK: true})
+	s.writeReport("succeeded")
 }
 
 // startPermissions clears the read-only state on the database files. It records
@@ -2530,27 +2481,14 @@ func (s *Session) startPermissions(ctx context.Context) error {
 	s.summary = fmt.Sprintf(s.text("Cleared the read-only state on %d database file(s). The file contents were not changed.", "已解除 %d 个数据库文件的只读状态。文件内容没有被修改。"), len(view.Files))
 	s.mu.Unlock()
 
-	s.phaseSet(PhaseVerify)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("Verifying that Cherry Studio starts", "正在验证 Cherry Studio 能否正常启动"), OK: true})
-	result := s.verify(ctx)
+	ok, detail := s.verifyRepair(ctx)
 	if ctx.Err() != nil {
 		return revert("cancelled", s.text("The repair was cancelled before verification finished.", "修复在验证完成前被取消。"))
 	}
-	if !result.OK {
-		return revert("not-applied", result.Detail)
+	if !ok {
+		return revert("not-applied", detail)
 	}
-
-	s.mu.Lock()
-	s.outcome = "succeeded"
-	s.finishedAt = model.Now()
-	if s.ledger != nil {
-		_ = s.ledger.Transition(ledger.Succeeded, nil)
-		_ = ledger.Save(s.ledger)
-	}
-	s.mu.Unlock()
-	s.phaseSet(PhaseSucceeded)
-	s.addActivity(Activity{Kind: "step", Summary: s.text("The database is writable and Cherry Studio started.", "数据库已可写，Cherry Studio 已启动。"), OK: true})
-	s.writeReport("succeeded")
+	s.succeedRepair("", s.text("The database is writable and Cherry Studio started.", "数据库已可写，Cherry Studio 已启动。"))
 	return nil
 }
 
