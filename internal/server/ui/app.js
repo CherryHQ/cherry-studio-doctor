@@ -233,6 +233,7 @@
       resultBadDetail: '修复没有写入任何数据，你的数据保持原样。可以下载报告后稍后再试。',
       resultRolled: '已回滚',
       resultRolledDetail: '修复未通过验证，数据库已恢复到修复前的备份，你的数据是完整的。',
+      resultManualRolledDetail: '已按你的要求回滚到修复前的备份，你的数据是完整的。',
       resultRollbackFailed: '回滚没有完成',
       resultRollbackFailedDetail:
         '自动回滚失败，当前数据可能仍处于被修改的状态。请先下载报告并打开数据目录，在确认数据恢复前不要继续使用 Cherry Studio。',
@@ -583,6 +584,7 @@
       resultRolled: 'Rolled back',
       resultRolledDetail:
         'Verification failed and the database was restored from the pre-repair backup. Your data is intact.',
+      resultManualRolledDetail: 'Rolled back to the pre-repair backup as you asked. Your data is intact.',
       resultRollbackFailed: 'Rollback did not finish',
       resultRollbackFailedDetail:
         'Automatic rollback failed, so the current data may still contain a partial change. Download the report and open the data folder; do not keep using Cherry Studio until you confirm the data is restored.',
@@ -1568,6 +1570,7 @@
     const kind = state.failureKind || (phase === 'rolled-back' ? 'rolled-back' : 'not-applied')
     const rollbackFailed = kind === 'rollback-failed'
     const rolled = !ok && kind === 'rolled-back'
+    const manualRollback = rolled && state.outcome === 'rolled back'
     const cancelled = !ok && kind === 'cancelled'
     const title = ok
       ? t('resultOk')
@@ -1591,7 +1594,7 @@
       : rollbackFailed
         ? t('resultRollbackFailedDetail')
         : rolled
-          ? t('resultRolledDetail')
+          ? t(manualRollback ? 'resultManualRolledDetail' : 'resultRolledDetail')
           : cancelled
             ? t('resultCancelledDetail')
             : t('resultBadDetail')

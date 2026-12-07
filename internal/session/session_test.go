@@ -389,6 +389,9 @@ func TestRollbackAfterSuccessRestoresTheDatabase(t *testing.T) {
 	if snapshot.Phase != PhaseRolledBack || snapshot.Rollback == "" {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
+	if snapshot.Outcome != "rolled back" {
+		t.Fatalf("outcome = %q, want the user-requested rollback marker", snapshot.Outcome)
+	}
 	if e.migrationCount(t) != 0 {
 		t.Fatal("manual rollback did not restore the database")
 	}
@@ -428,6 +431,9 @@ func TestStartRollsBackWhenTheRepairFailsAfterCommit(t *testing.T) {
 	snapshot := e.session.Snapshot()
 	if snapshot.Phase != PhaseRolledBack {
 		t.Fatalf("phase = %s, error = %s", snapshot.Phase, snapshot.Error)
+	}
+	if snapshot.Outcome != "failed and rolled back" {
+		t.Fatalf("outcome = %q, want the verification-failure marker", snapshot.Outcome)
 	}
 	if snapshot.Rollback == "" {
 		t.Fatal("rollback location missing")
