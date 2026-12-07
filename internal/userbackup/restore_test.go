@@ -1,6 +1,7 @@
 package userbackup
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -191,6 +192,51 @@ func TestRestoreRefusesActiveJournal(t *testing.T) {
 	}
 	if _, err := os.Stat(journal); err != nil {
 		t.Fatalf("the refused restore changed the journal: %v", err)
+	}
+}
+
+func TestRestoreRefusesWhenTheLiveDatabaseIsLocked(t *testing.T) {
+	fixture := newFixture(t)
+	backupDB := makeDatabase(t, fixture.chain)
+	archivePath := filepath.Join(t.TempDir(), "full.zip")
+	writeBackup(t, archivePath, metadata(7, "linux", true), backupDB, true)
+	liveDB := filepath.Join(fixture.userData, "Data", "cherrystudio.sqlite")
+	if err := os.MkdirAll(filepath.Dir(liveDB), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyEntry(backupDB, liveDB); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := sqlitex.OpenReadWrite(liveDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	if _, err := holder.SQL.Exec("BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+
+	backupDir := filepath.Join(t.TempDir(), "backup")
+	_, err = Restore(RestoreOptions{
+		ArchivePath: archivePath,
+		UserData:    fixture.userData,
+		DBPath:      liveDB,
+		BackupDir:   backupDir,
+		Platform:    paths.Linux,
+		SkipVerify:  true,
+	})
+	var locked *LockedError
+	if !errors.As(err, &locked) {
+		t.Fatalf("restore error = %v, want a LockedError", err)
+	}
+	if locked.Path != liveDB {
+		t.Fatalf("locked path = %q, want %q", locked.Path, liveDB)
+	}
+	if _, err := os.Stat(backupDir); !os.IsNotExist(err) {
+		t.Fatalf("a refused restore must not create a recovery archive, err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(fixture.userData, ".doctor-restore")); !os.IsNotExist(err) {
+		t.Fatalf("a refused restore left staging behind, err = %v", err)
 	}
 }
 

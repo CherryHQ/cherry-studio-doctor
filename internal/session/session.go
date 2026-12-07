@@ -344,6 +344,15 @@ func (s *Session) RestoreBackup(archivePath, confirm string) (*userbackup.Restor
 		SkipVerify:    s.cfg.SkipRelaunch,
 	})
 	if err != nil {
+		var locked *userbackup.LockedError
+		if errors.As(err, &locked) {
+			message := s.text(
+				fmt.Sprintf("Cherry Studio is still using %s. Quit it completely, then restore again.", locked.Path),
+				fmt.Sprintf("Cherry Studio 仍在使用 %s，请完全退出后再恢复。", locked.Path),
+			)
+			s.addActivity(Activity{Kind: "error", Summary: message, OK: false})
+			return nil, errors.New(message)
+		}
 		s.addActivity(Activity{Kind: "error", Summary: err.Error(), OK: false})
 		return nil, err
 	}

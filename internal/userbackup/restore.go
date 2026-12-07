@@ -105,16 +105,7 @@ func Restore(options RestoreOptions) (*RestoreResult, error) {
 		return nil, fmt.Errorf("the live database is missing; run diagnosis to recover it first")
 	}
 	if err := assertUnlocked(options.DBPath); err != nil {
-		return nil, fmt.Errorf("Cherry Studio still has the database open; close it and try again: %w", err)
-	}
-
-	raw, err := backup.CreateRaw(backup.RawOptions{
-		UserData:  options.UserData,
-		DBPath:    options.DBPath,
-		BackupDir: options.BackupDir,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("could not create the recovery archive: %w", err)
+		return nil, &LockedError{Path: options.DBPath, Err: err}
 	}
 
 	workRoot := filepath.Join(options.UserData, ".doctor-restore", model.Stamp())
@@ -145,6 +136,21 @@ func Restore(options RestoreOptions) (*RestoreResult, error) {
 		cleanup()
 		return nil, err
 	}
+	if err := probeLiveSwaps(swaps); err != nil {
+		cleanup()
+		return nil, err
+	}
+
+	raw, err := backup.CreateRaw(backup.RawOptions{
+		UserData:  options.UserData,
+		DBPath:    options.DBPath,
+		BackupDir: options.BackupDir,
+	})
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("could not create the recovery archive: %w", err)
+	}
+
 	applied, err := applySwaps(swaps)
 	if err != nil {
 		undoSwaps(applied)
