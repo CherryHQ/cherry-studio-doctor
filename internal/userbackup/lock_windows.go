@@ -47,8 +47,10 @@ func exclusiveOpen(path string) error {
 	if err != nil {
 		return err
 	}
+	// Attribute-only access bypasses sharing conflicts, so ask for data access
+	// to make an open handle fail with a sharing violation.
 	handle, err := windows.CreateFile(pointer,
-		windows.FILE_READ_ATTRIBUTES,
+		windows.GENERIC_READ,
 		0,
 		nil,
 		windows.OPEN_EXISTING,
