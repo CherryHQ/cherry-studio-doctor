@@ -154,6 +154,35 @@ func TestBackupRequiresDatabase(t *testing.T) {
 	}
 }
 
+func TestRawBackupArchivesNestedDirectories(t *testing.T) {
+	f := newFixture(t)
+	for _, path := range []string{
+		filepath.Join(f.userData, "logs", "ignored.log"),
+		filepath.Join(f.userData, "Data", "logs", "kept.log"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := CreateRaw(RawOptions{UserData: f.userData, DBPath: f.dbPath, BackupDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	extracted := filepath.Join(t.TempDir(), "extract")
+	if _, _, err := archive.Extract(result.Path, extracted, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(extracted, "user-data", "Data", "logs", "kept.log")); err != nil {
+		t.Fatalf("nested logs directory must be archived: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(extracted, "user-data", "logs")); !os.IsNotExist(err) {
+		t.Fatalf("top-level logs must stay skipped, err = %v", err)
+	}
+}
+
 func stringsHasPrefixName(name, prefix string) bool {
 	return len(name) >= len(prefix) && name[:len(prefix)] == prefix
 }

@@ -20,7 +20,6 @@ type RawOptions struct {
 }
 
 var rawDirectories = []string{"Data", "IndexedDB", "Local Storage", ".claude"}
-var rawSkipped = map[string]bool{"restore-staging": true, "restore-session": true, "backup": true, "logs": true, ".doctor-restore": true}
 
 // CreateRaw archives the database files and the live file resources a restore
 // may replace. It is the recovery boundary for a direct restore made outside
@@ -77,9 +76,6 @@ func collectRaw(root, prefix string, sources *[]archive.Source) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if rawSkipped[name] {
-			continue
-		}
 		path := filepath.Join(root, name)
 		info, err := os.Lstat(path)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 {
