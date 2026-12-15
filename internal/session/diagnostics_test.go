@@ -78,6 +78,16 @@ func TestUploadRequiresConsent(t *testing.T) {
 	}
 }
 
+func TestUploadRejectsAConcurrentRunAsBusy(t *testing.T) {
+	session, _ := failedDiagnosticsSession(t, "http://127.0.0.1:1")
+	session.uploadMu.Lock()
+	defer session.uploadMu.Unlock()
+
+	if _, err := session.UploadDiagnostics(true); !errors.Is(err, ErrUploadBusy) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 func TestUploadIsUnavailableWithoutASecret(t *testing.T) {
 	session, _ := failedDiagnosticsSession(t, "http://127.0.0.1:1")
 	session.uploadClient = diagnostics.DefaultClient()

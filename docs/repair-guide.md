@@ -1,6 +1,6 @@
 # Repairing Cherry Studio when it will not start
 
-Cherry Studio Doctor repairs an installation that cannot start. It needs an internet connection for the model you choose and a model provider configured in the app.
+Cherry Studio Doctor repairs an installation that cannot start. It needs an internet connection for the model you choose and a model provider configured in the app or entered manually on the repair page.
 
 ## Run it
 
@@ -36,24 +36,24 @@ A restore interrupted during its final swap can leave the previous database besi
 ## What happens
 
 1. Doctor finds your Cherry Studio data and checks the database, logs, and restore state without changing anything. If Cherry Studio already starts (it is running, or a short relaunch probe stays healthy), it stops here and leaves your data untouched.
-2. It lists the providers and models stored in the app and recommends one. You can accept it or choose another. Using a model may incur charges from that provider.
-3. It tests the model, including whether it can call tools. If it fails, it tries the next candidate; if none works, it stops without touching your data.
+2. It lists the providers and models stored in the app and recommends one. You can accept it or choose another. If no usable model is found or every candidate fails validation, you can enter a provider and model yourself, with an optional Base URL and API key; a registered provider fills its default Base URL, and local endpoints can leave the API key empty. Using a model may incur charges from that provider.
+3. It tests the model, including whether it can call tools. If it fails, it tries the next candidate; a manually entered model is validated before it can be used. If none works, it stops without touching your data.
 4. It creates a backup, verifies the archive, and shows what the repair may change. Choose the backup scope; a smaller scope restores less.
-5. It asks you to type a confirmation. The repair agent then runs with your data directory in scope. **You carry the risk.**
+5. Click **Confirm and start repair** to acknowledge the risk. The repair agent then runs with your data directory in scope. **You carry the risk.**
 6. The agent edits a sandbox copy. Nothing in your live data changes until it commits the tested result, and the database is replaced only after an integrity check passes.
 7. Doctor starts Cherry Studio and checks that it stays open. If it still fails, Doctor restores the backup and starts the app again. You can also roll back manually from the result page.
 
 ## When the database is in use
 
-If a leftover Cherry Studio process still has the database open, Cherry Studio cannot start. Doctor lists the processes that hold or may hold the database; after you type the same confirmation, it asks them to exit and forces the ones that ignore the request. This cleanup needs no model and creates no backup, and it never changes the database file. Processes that are not Cherry Studio are never ended: close them yourself, then diagnose again, because the database must be released before any repair can continue.
+If a leftover Cherry Studio process still has the database open, Cherry Studio cannot start. Doctor lists the processes that hold or may hold the database; after you click **Confirm and start repair**, it asks them to exit and forces the ones that ignore the request. This cleanup needs no model and creates no backup, and it never changes the database file. Processes that are not Cherry Studio are never ended: close them yourself, then diagnose again, because the database must be released before any repair can continue.
 
 ## When the database files are read-only
 
-If the database file itself is read-only, Cherry Studio cannot write to it. This happens after copying or restoring files that kept their read-only permissions, or when macOS has the file locked. Doctor lists the files it cannot write. After you type the same confirmation, it clears only the read-only state and records the original permissions so a failure or cancellation restores them. The file contents are not changed, and no model is needed. Files that belong to another user cannot be changed by Doctor: adjust their owner or permissions yourself, then diagnose again.
+If the database file itself is read-only, Cherry Studio cannot write to it. This happens after copying or restoring files that kept their read-only permissions, or when macOS has the file locked. Doctor lists the files it cannot write. After you click **Confirm and start repair**, it clears only the read-only state and records the original permissions so a failure or cancellation restores them. The file contents are not changed, and no model is needed. Files that belong to another user cannot be changed by Doctor: adjust their owner or permissions yourself, then diagnose again.
 
 ## When the database journal is unfinished
 
-A crash or a forced exit can leave a rollback journal or a WAL file behind. SQLite can usually resolve it on the next open, but the half-written state makes the database look corrupt and Cherry Studio cannot start. Doctor lists the leftover files. After you type the same confirmation, it copies the database and the sidecar files byte-for-byte before opening it read-write, then lets SQLite roll back the journal or replay and checkpoint the WAL. `quick_check` must pass, and Doctor starts Cherry Studio to confirm. If any step fails, or you cancel, the original bytes are restored. No model is used. Replaying a WAL keeps its rows; discarding one that SQLite cannot replay may lose only the transactions that existed in that WAL, and the warning is shown before you confirm.
+A crash or a forced exit can leave a rollback journal or a WAL file behind. SQLite can usually resolve it on the next open, but the half-written state makes the database look corrupt and Cherry Studio cannot start. Doctor lists the leftover files. After you click **Confirm and start repair**, it copies the database and the sidecar files byte-for-byte before opening it read-write, then lets SQLite roll back the journal or replay and checkpoint the WAL. `quick_check` must pass, and Doctor starts Cherry Studio to confirm. If any step fails, or you cancel, the original bytes are restored. No model is used. Replaying a WAL keeps its rows; discarding one that SQLite cannot replay may lose only the transactions that existed in that WAL, and the warning is shown before you confirm.
 
 ## When the migration ledger does not match the app
 
@@ -83,7 +83,7 @@ Doctor signs the archive and sends it to Cherry Studio's diagnostics service, wh
 
 ## Limits
 
-- Only OpenAI-compatible providers with an API key and tool calling are validated. OAuth, IAM, Anthropic-only, Gemini-only, and Cherry-managed providers are not supported in this version.
+- Only OpenAI-compatible providers with tool calling are validated. The API key may be left empty for local endpoints that do not require one. OAuth, IAM, Anthropic-only, Gemini-only, and Cherry-managed providers are not supported in this version.
 - The agent has no shell. If a repair needs commands the tool set does not express, it stops and reports what is missing.
 - Repairs are limited by the model's judgment and by the backup scope. Files created outside the backed-up scope are not restored.
 - A direct restore keeps live `Data` entries that are absent from the backup. When the backup's migration ledger diverged but its schema matches the installed app, Doctor rewrites only `__drizzle_migrations` before startup verification. A backup whose schema lacks expected objects, or that was migrated by a newer app, is blocked by the preview.

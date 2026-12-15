@@ -139,7 +139,9 @@ func probe(ctx context.Context, client *http.Client, candidate model.Candidate, 
 		return 0, nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Authorization", "Bearer "+candidate.APIKey)
+	if candidate.APIKey != "" {
+		request.Header.Set("Authorization", "Bearer "+candidate.APIKey)
+	}
 
 	response, err := client.Do(request)
 	if err != nil {

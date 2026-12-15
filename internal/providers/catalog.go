@@ -65,6 +65,19 @@ func FindRegistryProvider(registry *Registry, provider model.Provider) *Registry
 	return nil
 }
 
+func FindRegistryProviderByName(registry *Registry, name string) *RegistryProvider {
+	if registry == nil {
+		return nil
+	}
+	for index := range registry.Providers {
+		entry := &registry.Providers[index]
+		if strings.EqualFold(entry.ID, name) || strings.EqualFold(entry.Name, name) {
+			return entry
+		}
+	}
+	return nil
+}
+
 func RegistryBaseURL(entry *RegistryProvider, edition string) string {
 	if entry == nil {
 		return ""

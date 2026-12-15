@@ -283,7 +283,9 @@ func (r *Runner) call(ctx context.Context) (*chatResponse, []byte, error) {
 		return nil, nil, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Authorization", "Bearer "+r.options.Candidate.APIKey)
+	if r.options.Candidate.APIKey != "" {
+		request.Header.Set("Authorization", "Bearer "+r.options.Candidate.APIKey)
+	}
 	response, err := r.options.Client.Do(request)
 	if err != nil {
 		return nil, nil, fmt.Errorf("model request failed: %s", r.secrets.Redact(err.Error()))

@@ -305,8 +305,12 @@ func (s *Server) handleEvents(writer http.ResponseWriter, request *http.Request)
 }
 
 type modelRequest struct {
-	Label  string `json:"label"`
-	Action string `json:"action"`
+	Label    string `json:"label"`
+	Action   string `json:"action"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	BaseURL  string `json:"baseUrl"`
+	APIKey   string `json:"apiKey"`
 }
 
 func (s *Server) handleModel(writer http.ResponseWriter, request *http.Request) {
@@ -331,6 +335,21 @@ func (s *Server) handleModel(writer http.ResponseWriter, request *http.Request) 
 			defer cancel()
 			_ = s.session.ValidateModel(ctx, body.Label)
 		}()
+	case "manual":
+		ctx, cancel := context.WithTimeout(request.Context(), 45*time.Second)
+		defer cancel()
+		label, err := s.session.AddManualModel(ctx, session.ManualModelRequest{
+			Provider: body.Provider,
+			Model:    body.Model,
+			BaseURL:  body.BaseURL,
+			APIKey:   body.APIKey,
+		})
+		if err != nil {
+			writeError(writer, err, http.StatusBadRequest)
+			return
+		}
+		writeJSON(writer, map[string]any{"ok": true, "label": label})
+		return
 	default:
 		writeError(writer, fmt.Errorf("unknown action %q", body.Action), http.StatusBadRequest)
 		return

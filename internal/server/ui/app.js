@@ -112,6 +112,20 @@
       modelTitle: '修复模型',
       modelDesc:
         'Doctor 会加载每个已启用服务商的模型列表，按规则排序并验证工具调用能力，自动选择第一个可用的模型；你也可以手动切换到其他模型。',
+      manualTitle: '手动填写服务商和模型',
+      manualDesc:
+        '填写服务商和模型后，Doctor 会验证接口和工具调用能力；通过后会自动选中。已知服务商会使用默认接口地址，本地服务的 API Key 可以留空。',
+      manualProvider: '服务商',
+      manualProviderPlaceholder: '例如 deepseek、openai 或自定义名称',
+      manualModel: '模型 ID',
+      manualModelPlaceholder: '例如 deepseek-chat',
+      manualBaseUrl: 'Base URL（可选）',
+      manualBaseUrlPlaceholder: 'https://api.deepseek.com',
+      manualApiKey: 'API Key（可选）',
+      manualApiKeyPlaceholder: '本地服务可留空',
+      manualSubmit: '验证并使用',
+      manualTesting: '验证中',
+      manualRequired: '请填写服务商和模型',
       recommend: '推荐',
       validated: '已验证',
       failed: '不可用',
@@ -120,10 +134,10 @@
       testing: '检测中',
       price: '价格',
       context: '上下文',
-      noCandidates: '没有找到可用的模型供应商与 API Key。请先在 Cherry Studio 中配置一个模型，然后重新诊断。',
+      noCandidates: '没有找到可用的模型供应商与 API Key。请先在 Cherry Studio 中配置一个模型，或在下方手动填写服务商和模型。',
       noModelTitle: '还缺一个可用的模型',
       noModelDesc:
-        'Doctor 需要调用一个你已配置的模型来生成修复方案。请先在 Cherry Studio 中添加模型与 API Key，再回到这里重新诊断；如果 Cherry Studio 打不开，可以先打开数据目录检查配置。',
+        'Doctor 需要调用一个模型来生成修复方案。请在下方填写服务商和模型；也可以先在 Cherry Studio 中添加模型与 API Key，再回到这里重新诊断。如果 Cherry Studio 打不开，可以先打开数据目录检查配置。',
       retryDiagnosis: '重新诊断',
       recoveryModelTitle: '这次修复不需要模型',
       recoveryModelDesc:
@@ -206,9 +220,7 @@
       riskScope: '修复会写入数据库。若验证失败，Doctor 会自动回滚到上面的备份。',
       riskDescFixed: '修复会重写迁移记录或取消中断的任务。请确认你理解风险，然后开始修复。',
       riskScopeFixed: 'Doctor 只修改迁移记录或任务状态；开始前会创建备份，验证失败时会自动恢复原始数据。',
-      riskLabel: '输入 {phrase} 以确认继续',
-      startRepair: '开始修复',
-      mismatch: '确认文字不匹配',
+      startRepair: '确认并开始修复',
       prevStep: '上一步',
       nextStep: '下一步',
       progressTitle: '正在修复',
@@ -471,6 +483,20 @@
       modelTitle: 'Repair model',
       modelDesc:
         "Doctor loads each enabled provider's model list, ranks them, validates tool calling, and picks the first working model automatically. You can still switch manually.",
+      manualTitle: 'Enter a provider and model manually',
+      manualDesc:
+        'Doctor checks the endpoint and tool calling before selecting it. Known providers use their default endpoint; local services can leave the API key empty.',
+      manualProvider: 'Provider',
+      manualProviderPlaceholder: 'e.g. deepseek, openai, or a custom name',
+      manualModel: 'Model ID',
+      manualModelPlaceholder: 'e.g. deepseek-chat',
+      manualBaseUrl: 'Base URL (optional)',
+      manualBaseUrlPlaceholder: 'https://api.deepseek.com',
+      manualApiKey: 'API key (optional)',
+      manualApiKeyPlaceholder: 'Leave empty for local services',
+      manualSubmit: 'Validate and use',
+      manualTesting: 'Validating',
+      manualRequired: 'Enter a provider and model',
       recommend: 'Recommended',
       validated: 'Validated',
       failed: 'Unavailable',
@@ -479,10 +505,10 @@
       testing: 'Testing',
       price: 'Price',
       context: 'Context',
-      noCandidates: 'No enabled provider with an API key was found. Configure a model in Cherry Studio, then diagnose again.',
+      noCandidates: 'No enabled provider with an API key was found. Configure a model in Cherry Studio, or enter a provider and model manually below.',
       noModelTitle: 'A usable model is still missing',
       noModelDesc:
-        'Doctor needs one of your configured models to draft a fix. Add a model and API key in Cherry Studio, then diagnose again. If Cherry Studio cannot start, open the data folder to check the configuration first.',
+        'Doctor needs a model to draft a fix. Enter a provider and model below, or add one in Cherry Studio and diagnose again. If Cherry Studio cannot start, open the data folder to check the configuration first.',
       retryDiagnosis: 'Diagnose again',
       recoveryModelTitle: 'No model is needed for this repair',
       recoveryModelDesc:
@@ -569,9 +595,7 @@
         'The repair writes to the database. If verification fails, Doctor rolls back to the backup above automatically.',
       riskDescFixed: 'The repair rewrites the migration ledger or cancels interrupted jobs. Confirm that you understand the risk, then start the repair.',
       riskScopeFixed: 'Doctor only changes the migration ledger or job rows; a backup is created first and the original data is restored automatically if verification fails.',
-      riskLabel: 'Type {phrase} to continue',
-      startRepair: 'Start repair',
-      mismatch: 'The confirmation text does not match',
+      startRepair: 'Confirm and start repair',
       prevStep: 'Back',
       nextStep: 'Next',
       progressTitle: 'Repair in progress',
@@ -763,6 +787,8 @@
   let shuttingDown = false
   let backupBusy = false
   let uploadConsent = false
+  let manualDraft = { provider: '', model: '', baseUrl: '', apiKey: '' }
+  let manualOpen = null
 
   const el = (id) => document.getElementById(id)
   const t = (key) => (I18N[locale] && I18N[locale][key]) || I18N.en[key] || key
@@ -850,10 +876,6 @@
     fillNotice()
   }
 
-  function phrase() {
-    return locale === 'zh' ? '修复' : 'repair'
-  }
-
   function restorePhrase() {
     return locale === 'zh' ? '恢复' : 'RESTORE'
   }
@@ -921,9 +943,7 @@
       lastPhase = phase
       if (!['failed', 'rolled-back'].includes(phase)) uploadConsent = false
     }
-    const existingRisk = el('riskInput')
-    const riskValue = existingRisk ? existingRisk.value : ''
-    const riskFocused = existingRisk && document.activeElement === existingRisk
+    const manualFocus = document.activeElement?.dataset?.manualField || ''
     renderSteps()
     const content = el('content')
     const view = activeView()
@@ -1005,7 +1025,7 @@
       const startHere = view === 'confirm' && confirmStartable() && canStartRepair()
       const next = stepNeighbor(1)
       const action = startHere
-        ? `<button class="button" id="startButton" ${canStartRepair() ? '' : 'disabled'}>
+        ? `<button class="button" id="startButton" ${canStartRepair() && busyAction !== 'start' ? '' : 'disabled'}>
             ${busyAction === 'start' ? '<span class="spinner"></span>' : ''}${esc(t('startRepair'))}
           </button>`
         : next
@@ -1019,12 +1039,7 @@
 
     content.innerHTML = blocks.join('')
     bind()
-    const restored = el('riskInput')
-    if (restored && riskValue) {
-      restored.value = riskValue
-      restored.dispatchEvent(new Event('input'))
-      if (riskFocused) restored.focus()
-    }
+    restoreManualForm(manualFocus)
     applyLocale()
   }
 
@@ -1210,6 +1225,54 @@
     )
   }
 
+  function hasUsableModel() {
+    return (state.candidates || []).some((candidate) => candidate.status === 'ok' || candidate.recommended)
+  }
+
+  function manualDetailsOpen() {
+    return manualOpen === null ? !hasUsableModel() : manualOpen
+  }
+
+  function manualFormMarkup() {
+    const busy = busyAction === 'manual'
+    return `<form id="manualModelForm" class="manual-form" autocomplete="off">
+      <div class="manual-grid">
+        <div class="field">
+          <label for="manualProvider">${esc(t('manualProvider'))}</label>
+          <input id="manualProvider" data-manual-field="provider" type="text" spellcheck="false" placeholder="${esc(t('manualProviderPlaceholder'))}" />
+        </div>
+        <div class="field">
+          <label for="manualModel">${esc(t('manualModel'))}</label>
+          <input id="manualModel" data-manual-field="model" type="text" spellcheck="false" placeholder="${esc(t('manualModelPlaceholder'))}" />
+        </div>
+        <div class="field">
+          <label for="manualBaseUrl">${esc(t('manualBaseUrl'))}</label>
+          <input id="manualBaseUrl" data-manual-field="baseUrl" type="text" spellcheck="false" placeholder="${esc(t('manualBaseUrlPlaceholder'))}" />
+        </div>
+        <div class="field">
+          <label for="manualApiKey">${esc(t('manualApiKey'))}</label>
+          <input id="manualApiKey" data-manual-field="apiKey" type="password" spellcheck="false" autocomplete="new-password" placeholder="${esc(t('manualApiKeyPlaceholder'))}" />
+        </div>
+      </div>
+      <p class="hint">${esc(t('manualDesc'))}</p>
+      <div class="inline-actions">
+        <button type="submit" class="button small" id="manualModelSubmit" ${busy ? 'disabled' : ''}>
+          ${busy ? '<span class="spinner"></span>' : ''}${esc(busy ? t('manualTesting') : t('manualSubmit'))}
+        </button>
+      </div>
+    </form>`
+  }
+
+  function restoreManualForm(focusField) {
+    document.querySelectorAll('[data-manual-field]').forEach((input) => {
+      input.value = manualDraft[input.dataset.manualField] || ''
+    })
+    if (focusField) {
+      const target = document.querySelector(`[data-manual-field="${focusField}"]`)
+      if (target) target.focus()
+    }
+  }
+
   function modelCard() {
     const selected = selectedLabel(state)
     const primary = state.candidates.filter((candidate) => !isExtraCandidate(candidate, selected))
@@ -1219,20 +1282,28 @@
     const more = extra.length
       ? `<details class="model-more"><summary>${esc(t('moreModels').replace('{count}', String(extra.length)))}</summary><div class="model-list">${extraRows}</div></details>`
       : ''
+    const manualOpenState = manualDetailsOpen()
+    const manual =
+      phaseOf(state) === 'ready'
+        ? `<details class="model-manual" ${manualOpenState ? 'open' : ''} data-render-open="${manualOpenState}"><summary>${esc(t('manualTitle'))}</summary>${manualFormMarkup()}</details>`
+        : ''
     return `<section class="card">
       <div class="card-head">
         <div><h2 class="card-title">${esc(t('modelTitle'))}</h2><p class="card-desc">${esc(t('modelDesc'))}</p></div>
       </div>
       <div class="model-list">${rows || `<div class="empty">${esc(t('noCandidates'))}</div>`}</div>
       ${more}
+      ${manual}
     </section>`
   }
 
   function noModelCard() {
+    const manual = phaseOf(state) === 'ready' ? manualFormMarkup() : ''
     return `<section class="card">
       <div class="card-head">
         <div><h2 class="card-title">${esc(t('noModelTitle'))}</h2><p class="card-desc">${esc(t('noModelDesc'))}</p></div>
       </div>
+      ${manual}
       <div class="inline-actions">
         <button class="button secondary small" data-reveal="data">${esc(t('openData'))}</button>
         <button class="button ghost small" id="retryDiagnosis" ${busyAction === 'prepare' ? 'disabled' : ''}>
@@ -1455,11 +1526,6 @@
       </div>
       <div class="risk">
         <div class="risk-warning">${ICONS.alert}<span>${esc(scope)}</span></div>
-        <div class="field">
-          <label for="riskInput">${esc(t('riskLabel').replace('{phrase}', phrase()))}</label>
-          <input id="riskInput" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(phrase())}" />
-          <span class="hint" id="riskHint"></span>
-        </div>
       </div>
     </section>`
   }
@@ -2112,6 +2178,64 @@
       })
     })
 
+    document.querySelectorAll('[data-manual-field]').forEach((input) => {
+      input.addEventListener('input', () => {
+        manualDraft[input.dataset.manualField] = input.value
+      })
+    })
+
+    const manualDetails = document.querySelector('.model-manual')
+    if (manualDetails) {
+      manualDetails.addEventListener('toggle', () => {
+        if (manualDetails.dataset.renderOpen === String(manualDetails.open)) return
+        manualOpen = manualDetails.open
+        manualDetails.dataset.renderOpen = String(manualDetails.open)
+      })
+    }
+
+    const manualForm = el('manualModelForm')
+    if (manualForm) {
+      manualForm.addEventListener('submit', async (event) => {
+        event.preventDefault()
+        if (busyAction === 'manual') return
+        const draft = {}
+        document.querySelectorAll('[data-manual-field]').forEach((input) => {
+          draft[input.dataset.manualField] = input.value
+        })
+        manualDraft = draft
+        const provider = draft.provider.trim()
+        const model = draft.model.trim()
+        if (!provider || !model) {
+          toast(t('manualRequired'))
+          const target = el(!provider ? 'manualProvider' : 'manualModel')
+          if (target) target.focus()
+          return
+        }
+        busyAction = 'manual'
+        render()
+        try {
+          const result = await api('/api/model', {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'manual',
+              provider,
+              model,
+              baseUrl: draft.baseUrl.trim(),
+              apiKey: draft.apiKey.trim()
+            })
+          })
+          manualDraft = { provider: '', model: '', baseUrl: '', apiKey: '' }
+          manualOpen = null
+          localSelected = (result && result.label) || ''
+        } catch (error) {
+          toast(error.message)
+        } finally {
+          busyAction = ''
+          render()
+        }
+      })
+    }
+
     document.querySelectorAll('.mode').forEach((button) => {
       button.addEventListener('click', async () => {
         try {
@@ -2122,20 +2246,8 @@
       })
     })
 
-    const riskInput = el('riskInput')
     const startButton = el('startButton')
-    if (riskInput && startButton) {
-      const update = () => {
-        const matches = riskInput.value.trim() === phrase()
-        startButton.disabled = !matches || isBusy(state)
-        const hint = el('riskHint')
-        if (hint) {
-          hint.textContent = riskInput.value ? (matches ? '' : t('mismatch')) : ''
-          hint.className = matches ? 'hint valid' : 'hint'
-        }
-      }
-      riskInput.addEventListener('input', update)
-      update()
+    if (startButton) {
       startButton.addEventListener('click', async () => {
         busyAction = 'start'
         render()
@@ -2145,7 +2257,7 @@
             body: JSON.stringify({
               model: selectedLabel(state),
               mode: state.backupMode,
-              risk: riskInput.value.trim()
+              confirmed: true
             })
           })
         } catch (error) {

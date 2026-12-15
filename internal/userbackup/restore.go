@@ -29,6 +29,7 @@ type RestoreOptions struct {
 	BackupDir     string
 	Platform      paths.Platform
 	Executable    string
+	Migrations    string
 	LogsDir       string
 	VerifySeconds int
 	SkipVerify    bool
@@ -232,10 +233,10 @@ func Restore(options RestoreOptions) (*RestoreResult, error) {
 // reconcileRestoredChain applies the model-free ledger repair when a restored
 // backup's schema already satisfies the chain bundled with the installed app.
 func reconcileRestoredChain(options RestoreOptions) (bool, int, error) {
-	if options.Executable == "" {
+	if options.Executable == "" && options.Migrations == "" {
 		return false, 0, nil
 	}
-	folder, err := migrationchain.Locate(options.Platform, options.Executable)
+	folder, err := migrationchain.Locate(options.Platform, options.Executable, options.Migrations)
 	if err != nil {
 		return false, 0, nil
 	}

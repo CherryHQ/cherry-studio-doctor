@@ -236,11 +236,11 @@ func TestUnverifiableForkIsNotRewritten(t *testing.T) {
 	handle.Close()
 
 	s := newInterruptedSession(t, userData, executable)
-	if err := s.Prepare(t.Context(), false); err == nil {
-		t.Fatal("expected Prepare to stop without a provider")
+	if err := s.Prepare(t.Context(), false); err != nil {
+		t.Fatalf("prepare: %v", err)
 	}
 	snapshot := s.Snapshot()
-	if snapshot.Phase != PhaseFailed {
+	if snapshot.Phase != PhaseReady {
 		t.Fatalf("phase = %s", snapshot.Phase)
 	}
 	if s.migration == nil || s.migration.View.Repairable || snapshot.ModelFree {

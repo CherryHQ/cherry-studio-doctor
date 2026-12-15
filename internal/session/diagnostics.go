@@ -50,7 +50,7 @@ func (s *Session) UploadDiagnostics(consent bool) (diagnostics.Result, error) {
 		return diagnostics.Result{}, ErrConsentRequired
 	}
 	if !s.uploadMu.TryLock() {
-		return diagnostics.Result{}, errors.New("a diagnostics upload is already running")
+		return diagnostics.Result{}, ErrUploadBusy
 	}
 	defer s.uploadMu.Unlock()
 

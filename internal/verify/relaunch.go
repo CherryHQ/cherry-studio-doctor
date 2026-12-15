@@ -7,8 +7,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/CherryHQ/cherry-studio-doctor/internal/proc"
 )
 
 type Launch struct {
@@ -86,16 +87,9 @@ func IsAlive(executable string, pid int) bool {
 			output, err := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid)).Output()
 			return err == nil && strings.Contains(string(output), fmt.Sprintf(" %d ", pid))
 		}
-		process, err := os.FindProcess(pid)
-		if err != nil {
-			return false
-		}
-		if process.Signal(syscall.Signal(0)) != nil {
-			return false
-		}
 		// A released child that already exited stays a zombie, and signal 0
-		// still succeeds for it.
-		return !isZombie(pid)
+		// still succeeds for it; proc.Alive excludes those.
+		return proc.Alive(pid)
 	}
 	if executable != "" {
 		return false
@@ -113,14 +107,6 @@ func IsAlive(executable string, pid int) bool {
 		return err == nil && strings.Contains(string(output), "Cherry Studio.exe")
 	}
 	return err == nil && len(output) > 0
-}
-
-func isZombie(pid int) bool {
-	output, err := exec.Command("ps", "-o", "stat=", "-p", fmt.Sprintf("%d", pid)).Output()
-	if err != nil {
-		return false
-	}
-	return strings.HasPrefix(strings.TrimSpace(string(output)), "Z")
 }
 
 type Result struct {

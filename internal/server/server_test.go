@@ -2,18 +2,23 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/session"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/testdb"
 )
 
 func startServer(t *testing.T) *Server {
@@ -105,6 +110,118 @@ func TestStaticUIHasSecurityHeaders(t *testing.T) {
 	logo.Body.Close()
 	if logo.StatusCode != http.StatusOK || logo.Header.Get("Content-Type") != "image/png" {
 		t.Fatalf("logo = %d %q", logo.StatusCode, logo.Header.Get("Content-Type"))
+	}
+}
+
+func TestManualModelEndpoint(t *testing.T) {
+	var authMu sync.Mutex
+	var authHeaders []string
+	modelServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet {
+			writer.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Errorf("decode model request: %v", err)
+			return
+		}
+		authMu.Lock()
+		authHeaders = append(authHeaders, request.Header.Get("Authorization"))
+		authMu.Unlock()
+		toolChoice, ok := body["tool_choice"].(map[string]any)
+		if !ok {
+			writer.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(writer).Encode(map[string]any{"choices": []map[string]any{{
+			"message": map[string]any{
+				"content": "",
+				"tool_calls": []map[string]any{{
+					"id":       "probe-1",
+					"type":     "function",
+					"function": map[string]any{"name": toolChoice["function"].(map[string]any)["name"], "arguments": `{"ready":true}`},
+				}},
+			},
+		}}})
+	}))
+	t.Cleanup(modelServer.Close)
+
+	userData := t.TempDir()
+	dbPath := filepath.Join(userData, "Data", "cherrystudio.sqlite")
+	if err := testdb.Ensure(dbPath, testdb.Options{BaseURL: modelServer.URL}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE user_provider SET is_enabled = 0"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	current, err := session.New(session.Config{
+		Platform:     paths.Linux,
+		Home:         t.TempDir(),
+		Env:          map[string]string{},
+		UserData:     userData,
+		SessionDir:   filepath.Join(t.TempDir(), "doctor-session"),
+		SkipRelaunch: true,
+		Headless:     true,
+		Locale:       "en",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := current.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	server, err := New(current, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Stop)
+
+	body := bytes.NewBufferString(`{"action":"manual","provider":"local","model":"manual-model","baseUrl":"` + modelServer.URL + `","apiKey":""}`)
+	response, err := http.DefaultClient.Do(server.request(t, http.MethodPost, "/api/model", body, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(response.Body)
+		t.Fatalf("status = %d body = %s", response.StatusCode, data)
+	}
+	var result map[string]any
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if result["ok"] != true || result["label"] != "local::manual-model" {
+		t.Fatalf("result = %+v", result)
+	}
+	snapshot := current.Snapshot()
+	if snapshot.Selected != "local::manual-model" || len(snapshot.Candidates) != 1 || snapshot.Candidates[0].Status != "ok" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	authMu.Lock()
+	defer authMu.Unlock()
+	if len(authHeaders) != 1 || authHeaders[0] != "" {
+		t.Fatalf("auth headers = %+v", authHeaders)
+	}
+
+	badBody := bytes.NewBufferString(`{"action":"manual","provider":"local"}`)
+	badResponse, err := http.DefaultClient.Do(server.request(t, http.MethodPost, "/api/model", badBody, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer badResponse.Body.Close()
+	if badResponse.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad status = %d", badResponse.StatusCode)
 	}
 }
 

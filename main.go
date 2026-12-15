@@ -28,6 +28,7 @@ type options struct {
 	mode          string
 	userData      string
 	executable    string
+	migrations    string
 	locale        string
 	workDir       string
 	backupMode    string
@@ -106,6 +107,7 @@ func run(args []string) error {
 		Env:           envMap(),
 		UserData:      opts.userData,
 		Executable:    opts.executable,
+		Migrations:    opts.migrations,
 		Locale:        locale,
 		SessionDir:    opts.workDir,
 		BackupMode:    mode,
@@ -148,6 +150,7 @@ func parse(args []string) (options, error) {
 	set.StringVar(&opts.mode, "mode", defaults.mode, "serve or run")
 	set.StringVar(&opts.userData, "user-data", "", "override the Cherry Studio user data directory")
 	set.StringVar(&opts.executable, "executable", "", "Cherry Studio executable used for boot verification")
+	set.StringVar(&opts.migrations, "migrations", "", "sqlite-drizzle folder copied out of the app's resources")
 	set.StringVar(&opts.locale, "locale", "", "zh or en")
 	set.StringVar(&opts.workDir, "work-dir", "", "session directory (created under ~/.cherrystudio/doctor by default)")
 	set.StringVar(&opts.backupMode, "backup", string(model.BackupDB), "full, db, or minimal")
@@ -192,6 +195,7 @@ func runRestore(opts options, home string, platform paths.Platform) error {
 		BackupDir:     filepath.Join(opts.workDir, "backup"),
 		Platform:      platform,
 		Executable:    opts.executable,
+		Migrations:    opts.migrations,
 		LogsDir:       paths.Logs(platform, home, envMap()),
 		VerifySeconds: opts.verifySeconds,
 		SkipVerify:    opts.skipRelaunch || opts.verifySeconds <= 0,
@@ -232,6 +236,7 @@ func runInspect(opts options, home string, platform paths.Platform) error {
 		UserData:   userData,
 		Platform:   platform,
 		Executable: opts.executable,
+		Migrations: opts.migrations,
 	})
 	if err != nil {
 		return err
@@ -549,6 +554,7 @@ Modes:
 Flags:
   --user-data <dir>       Override the user data directory
   --executable <path>     Executable used to verify startup
+  --migrations <dir>      sqlite-drizzle chain staged by the app (portable/AppImage)
   --locale <zh|en>        UI and confirmation language
   --work-dir <dir>        Session directory
   --backup <mode>         full | db | minimal (default db)

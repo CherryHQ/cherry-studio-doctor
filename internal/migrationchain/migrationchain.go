@@ -64,8 +64,15 @@ type View struct {
 	Repairable bool
 }
 
-// Locate finds the migration folder shipped with the installed app.
-func Locate(platform paths.Platform, executable string) (string, error) {
+// Locate finds the migration folder shipped with the installed app. When
+// migrations is set it names the app's sqlite-drizzle folder directly.
+func Locate(platform paths.Platform, executable, migrations string) (string, error) {
+	if migrations != "" {
+		if _, err := os.Stat(filepath.Join(migrations, "meta", "_journal.json")); err == nil {
+			return migrations, nil
+		}
+		return "", errors.New("the migration chain was not found at " + migrations)
+	}
 	if executable == "" {
 		return "", errors.New("the app executable is unknown")
 	}

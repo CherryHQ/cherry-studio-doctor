@@ -22,6 +22,7 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/occupancy"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/paths"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/proc"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/providers"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/sqliterepair"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/testdb"
 )
@@ -38,12 +39,13 @@ type agentStep struct {
 }
 
 type fakeModel struct {
-	mu         sync.Mutex
-	steps      []agentStep
-	index      int
-	probes     int
-	models     []string
-	failModels map[string]bool
+	mu          sync.Mutex
+	steps       []agentStep
+	index       int
+	probes      int
+	models      []string
+	failModels  map[string]bool
+	authHeaders []string
 }
 
 func (f *fakeModel) handler(t *testing.T) http.HandlerFunc {
@@ -65,6 +67,9 @@ func (f *fakeModel) handler(t *testing.T) http.HandlerFunc {
 		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
 			t.Errorf("decode model request: %v", err)
 		}
+		f.mu.Lock()
+		f.authHeaders = append(f.authHeaders, request.Header.Get("Authorization"))
+		f.mu.Unlock()
 		if toolChoice, ok := body["tool_choice"].(map[string]any); ok {
 			f.mu.Lock()
 			f.probes++
@@ -123,6 +128,8 @@ func writeChoice(t *testing.T, writer http.ResponseWriter, status int, message m
 
 type env struct {
 	userData string
+	baseURL  string
+	fake     *fakeModel
 	session  *Session
 }
 
@@ -162,7 +169,7 @@ func newEnv(t *testing.T, steps []agentStep, options testdb.Options, configure .
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{userData: userData, session: session}
+	return &env{userData: userData, baseURL: server.URL, fake: fake, session: session}
 }
 
 func (e *env) databasePath() string {
@@ -276,8 +283,14 @@ func TestPrepareDiscoversModelsWhenNoneAreConfigured(t *testing.T) {
 	}
 }
 
-func TestPrepareFailsWithoutUsableProvider(t *testing.T) {
-	e := newEnv(t, nil, testdb.Options{})
+func TestPrepareAllowsManualModelWithoutUsableProvider(t *testing.T) {
+	e := newEnv(t, []agentStep{
+		{calls: []agentCall{{name: "sqlite_exec", arguments: insertMigrationSQL()}}},
+		{calls: []agentCall{{name: "commit_fix", arguments: `{"summary":"restored migration history"}`}}},
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Repaired."}`}}},
+	}, testdb.Options{}, func(fake *fakeModel) {
+		fake.failModels = map[string]bool{"manual-bad": true}
+	})
 	db, err := sql.Open("sqlite", "file:"+e.databasePath())
 	if err != nil {
 		t.Fatal(err)
@@ -286,12 +299,148 @@ func TestPrepareFailsWithoutUsableProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	if err := e.session.Prepare(t.Context(), false); err == nil {
-		t.Fatal("expected a no-provider error")
+	if err := e.session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
 	}
 	snapshot := e.session.Snapshot()
-	if snapshot.Phase != PhaseFailed || len(snapshot.Candidates) != 0 {
+	if snapshot.Phase != PhaseReady || len(snapshot.Candidates) != 0 {
 		t.Fatalf("snapshot = %+v", snapshot)
+	}
+
+	label, err := e.session.AddManualModel(t.Context(), ManualModelRequest{
+		Provider: "local",
+		Model:    "manual-model",
+		BaseURL:  e.baseURL + "/chat/completions/",
+	})
+	if err != nil {
+		t.Fatalf("add manual model: %v", err)
+	}
+	if label != "local::manual-model" {
+		t.Fatalf("label = %q", label)
+	}
+	snapshot = e.session.Snapshot()
+	if snapshot.Selected != label || len(snapshot.Candidates) != 1 {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	candidate := snapshot.Candidates[0]
+	if !candidate.IsUserAdded || candidate.Status != "ok" || candidate.ProviderName != "local" {
+		t.Fatalf("candidate = %+v", candidate)
+	}
+	if len(snapshot.Attempts) != 1 || !snapshot.Attempts[0].OK {
+		t.Fatalf("attempts = %+v", snapshot.Attempts)
+	}
+	e.fake.mu.Lock()
+	authHeaders := append([]string(nil), e.fake.authHeaders...)
+	e.fake.mu.Unlock()
+	if len(authHeaders) != 1 || authHeaders[0] != "" {
+		t.Fatalf("manual request sent unexpected auth headers: %+v", authHeaders)
+	}
+
+	if _, err := e.session.AddManualModel(t.Context(), ManualModelRequest{
+		Provider: "local",
+		Model:    "manual-bad",
+		BaseURL:  e.baseURL,
+		APIKey:   "sk-manual-secret-1234567890",
+	}); err == nil {
+		t.Fatal("expected manual validation failure")
+	}
+	snapshot = e.session.Snapshot()
+	if len(snapshot.Candidates) != 2 || snapshot.Candidates[1].Status != "failed" || snapshot.Candidates[1].Reason == "" {
+		t.Fatalf("candidates = %+v", snapshot.Candidates)
+	}
+	if strings.Contains(snapshot.Candidates[1].Reason, "sk-manual-secret-1234567890") {
+		t.Fatalf("API key leaked into candidate reason: %+v", snapshot.Candidates[1])
+	}
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "sk-manual-secret-1234567890") {
+		t.Fatal("API key leaked into snapshot JSON")
+	}
+
+	if err := e.session.Start(t.Context(), StartRequest{Model: label}); err != nil {
+		t.Fatalf("start with manual model: %v", err)
+	}
+	snapshot = e.session.Snapshot()
+	if snapshot.Phase != PhaseSucceeded || snapshot.ModelRef != label {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	if e.migrationCount(t) != 1 {
+		t.Fatal("manual model repair did not reach the database")
+	}
+	e.fake.mu.Lock()
+	authHeaders = append([]string(nil), e.fake.authHeaders...)
+	e.fake.mu.Unlock()
+	if len(authHeaders) < 5 || authHeaders[0] != "" || authHeaders[1] == "" {
+		t.Fatalf("auth headers = %+v", authHeaders)
+	}
+	for _, header := range authHeaders[2:] {
+		if header != "" {
+			t.Fatalf("manual model request sent unexpected auth header: %q", header)
+		}
+	}
+}
+
+func TestManualModelCandidate(t *testing.T) {
+	s := &Session{registry: providers.LoadRegistry(""), cfg: Config{Locale: "en"}}
+
+	known, err := s.manualCandidate(ManualModelRequest{Provider: "cherryin", Model: "gpt-4.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if known.ProviderID != "cherryin" || known.PresetProviderID == nil || *known.PresetProviderID != "cherryin" {
+		t.Fatalf("known candidate = %+v", known)
+	}
+	if known.ProviderName != "CherryIN" || known.BaseURL == "" {
+		t.Fatalf("known candidate = %+v", known)
+	}
+	if !known.IsUserAdded {
+		t.Fatalf("known candidate = %+v", known)
+	}
+
+	named, err := s.manualCandidate(ManualModelRequest{Provider: "CherryIN", Model: "gpt-4.1", BaseURL: "http://127.0.0.1:8000/v1/chat/completions/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if named.ProviderID != "cherryin" || named.BaseURL != "http://127.0.0.1:8000/v1" {
+		t.Fatalf("named candidate = %+v", named)
+	}
+
+	noHash, err := s.manualCandidate(ManualModelRequest{Provider: "custom", Model: "qwen", BaseURL: "http://127.0.0.1:8000/v1/#"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if noHash.BaseURL != "http://127.0.0.1:8000/v1#" {
+		t.Fatalf("hash candidate = %+v", noHash)
+	}
+
+	for _, request := range []ManualModelRequest{
+		{Provider: "", Model: "qwen"},
+		{Provider: "custom", Model: ""},
+		{Provider: "a::b", Model: "qwen", BaseURL: "http://127.0.0.1:8000"},
+		{Provider: "custom", Model: "qwen"},
+		{Provider: "custom", Model: "qwen", BaseURL: "ftp://127.0.0.1:8000"},
+		{Provider: "custom", Model: "qwen", BaseURL: "http://user:pass@127.0.0.1:8000"},
+		{Provider: "custom", Model: "qwen", BaseURL: "http://127.0.0.1:8000?x=1"},
+	} {
+		if _, err := s.manualCandidate(request); err == nil {
+			t.Fatalf("expected error for %+v", request)
+		}
+	}
+}
+
+func TestAddManualModelRequiresReadyPhase(t *testing.T) {
+	e := newEnv(t, nil, testdb.Options{})
+	if _, err := e.session.AddManualModel(t.Context(), ManualModelRequest{
+		Provider: "local",
+		Model:    "manual-model",
+		BaseURL:  e.baseURL,
+	}); err == nil {
+		t.Fatal("expected error before prepare")
+	}
+	if len(e.session.Snapshot().Candidates) != 0 {
+		t.Fatal("manual model must not be added before prepare")
 	}
 }
 
@@ -411,18 +560,30 @@ func TestRollbackAfterSuccessRestoresTheDatabase(t *testing.T) {
 	}
 }
 
-func TestStartRequiresTheRiskPhrase(t *testing.T) {
-	e := newEnv(t, nil, testdb.Options{})
+func TestStartRequiresConfirmation(t *testing.T) {
+	e := newEnv(t, []agentStep{
+		{calls: []agentCall{{name: "sqlite_exec", arguments: insertMigrationSQL()}}},
+		{calls: []agentCall{{name: "commit_fix", arguments: `{"summary":"restored migration history"}`}}},
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Repaired."}`}}},
+	}, testdb.Options{})
 	e.session.cfg.Headless = false
 	if err := e.session.Prepare(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
-	err := e.session.Start(t.Context(), StartRequest{Risk: "yes"})
-	if err == nil || !strings.Contains(err.Error(), "risk confirmation") {
-		t.Fatalf("err = %v", err)
+	for _, request := range []StartRequest{{}, {Risk: "yes"}} {
+		err := e.session.Start(t.Context(), request)
+		if err == nil || !strings.Contains(err.Error(), "risk confirmation") {
+			t.Fatalf("request %+v: err = %v", request, err)
+		}
+		if e.session.Snapshot().Phase != PhaseReady {
+			t.Fatalf("phase = %s", e.session.Snapshot().Phase)
+		}
 	}
-	if e.session.Snapshot().Phase != PhaseReady {
-		t.Fatalf("phase = %s", e.session.Snapshot().Phase)
+	if err := e.session.Start(t.Context(), StartRequest{Confirmed: true}); err != nil {
+		t.Fatalf("confirmed start: %v", err)
+	}
+	if got := e.migrationCount(t); got != 1 {
+		t.Fatalf("migration count = %d", got)
 	}
 }
 

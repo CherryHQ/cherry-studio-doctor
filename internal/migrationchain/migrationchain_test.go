@@ -107,7 +107,7 @@ func TestLocateFindsBundledChain(t *testing.T) {
 	root := t.TempDir()
 	exe := filepath.Join(root, "cherry-studio")
 	writeBundle(t, filepath.Join(root, "resources", "migrations", "sqlite-drizzle"), nil)
-	folder, err := Locate(paths.Linux, exe)
+	folder, err := Locate(paths.Linux, exe, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestLocateFindsBundledChain(t *testing.T) {
 	darwinRoot := t.TempDir()
 	darwinExe := filepath.Join(darwinRoot, "Cherry Studio.app", "Contents", "MacOS", "Cherry Studio")
 	writeBundle(t, filepath.Join(darwinRoot, "Cherry Studio.app", "Contents", "Resources", "migrations", "sqlite-drizzle"), nil)
-	folder, err = Locate(paths.Darwin, darwinExe)
+	folder, err = Locate(paths.Darwin, darwinExe, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,11 +128,26 @@ func TestLocateFindsBundledChain(t *testing.T) {
 }
 
 func TestLocateRejectsMissingChain(t *testing.T) {
-	if _, err := Locate(paths.Linux, filepath.Join(t.TempDir(), "cherry-studio")); err == nil {
+	if _, err := Locate(paths.Linux, filepath.Join(t.TempDir(), "cherry-studio"), ""); err == nil {
 		t.Fatal("expected an error when no bundled chain exists")
 	}
-	if _, err := Locate(paths.Linux, ""); err == nil {
+	if _, err := Locate(paths.Linux, "", ""); err == nil {
 		t.Fatal("expected an error without an executable")
+	}
+}
+
+func TestLocateUsesSuppliedChain(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "staged", "sqlite-drizzle")
+	writeBundle(t, folder, nil)
+	found, err := Locate(paths.Linux, "", folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found != folder {
+		t.Fatalf("folder = %q, want %q", found, folder)
+	}
+	if _, err := Locate(paths.Linux, "", filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("expected an error for a supplied chain without a journal")
 	}
 }
 

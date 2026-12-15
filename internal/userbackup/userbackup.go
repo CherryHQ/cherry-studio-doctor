@@ -129,6 +129,7 @@ type Options struct {
 	UserData   string
 	Platform   paths.Platform
 	Executable string
+	Migrations string
 }
 
 // Discover reads data.backup.local.dir from the live preference table and
@@ -526,13 +527,13 @@ func countTable(db *sql.DB, table string) *int64 {
 
 func inspectChain(db *sql.DB, options Options, report *Report) ChainView {
 	view := ChainView{Status: "unchecked"}
-	if options.Executable == "" {
+	if options.Executable == "" && options.Migrations == "" {
 		report.Warnings = append(report.Warnings, finding("backup-chain", model.SeverityWarning,
 			"The installed app's migration chain is unknown, so the chain comparison was skipped.",
 			"无法确定已安装应用的迁移链，已跳过比对。"))
 		return view
 	}
-	folder, err := migrationchain.Locate(options.Platform, options.Executable)
+	folder, err := migrationchain.Locate(options.Platform, options.Executable, options.Migrations)
 	if err != nil {
 		report.Warnings = append(report.Warnings, finding("backup-chain", model.SeverityWarning,
 			"The installed app's migration chain was not found; the restore gate will still check it.",
