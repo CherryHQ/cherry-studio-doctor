@@ -50,55 +50,81 @@ func (s *Session) snapshotLocked() Snapshot {
 		copied.Files = append([]sqliterepair.File(nil), s.journal.Files...)
 		journal = &copied
 	}
-	modelFree := s.recovery != nil || s.busy != nil || s.permissions != nil || s.journal != nil
+	modelFree := s.recovery != nil || s.busy != nil || s.permissions != nil || s.journal != nil || s.install != nil
 	if s.migration != nil && s.migration.View.Repairable {
 		modelFree = true
 	}
 	if s.migration == nil && s.interrupted != nil && len(s.interrupted.Running) > 0 {
 		modelFree = true
 	}
+	var install *InstallView
+	if s.install != nil {
+		plan := s.install.Plan
+		install = &InstallView{
+			Feed:           plan.Feed,
+			Target:         plan.Target,
+			Executable:     plan.Executable,
+			CurrentVersion: plan.CurrentVersion,
+			Version:        plan.Version,
+			Reason:         plan.Reason,
+			Error:          plan.Error,
+		}
+	}
+	if s.installResult != nil {
+		if install == nil {
+			install = &InstallView{}
+		}
+		install.Target = s.installResult.AppPath
+		install.Executable = s.installResult.Executable
+		install.CurrentVersion = s.installResult.PreviousVersion
+		install.Version = s.installResult.Version
+		install.Installed = true
+		install.BackupPath = s.installResult.BackupPath
+	}
 	return Snapshot{
-		Phase:          s.phase,
-		Locale:         s.cfg.Locale,
-		NoticeVersion:  NoticeVersion,
-		NoticeAck:      s.noticeAck,
-		UserData:       s.userData,
-		UserDataSource: s.dataSource,
-		Database:       s.dbPath,
-		DatabaseLabel:  paths.DatabaseSummary(s.dbPath),
-		LogsDir:        s.logsDir,
-		SessionDir:     s.cfg.SessionDir,
-		Findings:       s.findings,
-		Candidates:     candidates,
-		Attempts:       attempts,
-		Recommended:    s.recommended,
-		Selected:       selected,
-		BackupMode:     s.cfg.BackupMode,
-		Backup:         s.backup,
-		RiskRequired:   true,
-		Activity:       activity,
-		Outcome:        s.outcome,
-		Summary:        s.summary,
-		ReportPath:     s.reportPath,
-		Rollback:       s.rollbackAt,
-		CanRollback:    s.canRollbackLocked(),
-		CanCleanup:     s.phase == PhaseSucceeded && s.backup != nil,
-		AppliedAt:      s.appliedAt,
-		Steps:          s.stepsLocked(),
-		ModelRef:       s.selected,
-		StartupDetail:  s.startup,
-		LaunchReason:   s.cfg.LaunchReason,
-		Recovery:       recovery,
-		Busy:           busy,
-		Permissions:    permissions,
-		Journal:        journal,
-		Upload:         s.diagnosticsViewLocked(),
-		ModelFree:      modelFree,
-		StartedAt:      s.startedAt,
-		Error:          s.lastError,
-		FailureKind:    s.failureKind,
-		FailureDetail:  s.failureDetail,
-		Version:        1,
+		Phase:           s.phase,
+		Locale:          s.cfg.Locale,
+		NoticeVersion:   NoticeVersion,
+		NoticeAck:       s.noticeAck,
+		UserData:        s.userData,
+		UserDataSource:  s.dataSource,
+		Database:        s.dbPath,
+		DatabaseLabel:   paths.DatabaseSummary(s.dbPath),
+		LogsDir:         s.logsDir,
+		SessionDir:      s.cfg.SessionDir,
+		Findings:        s.findings,
+		Candidates:      candidates,
+		Attempts:        attempts,
+		Recommended:     s.recommended,
+		Selected:        selected,
+		BackupMode:      s.cfg.BackupMode,
+		Backup:          s.backup,
+		RiskRequired:    true,
+		Activity:        activity,
+		Outcome:         s.outcome,
+		Summary:         s.summary,
+		ReportPath:      s.reportPath,
+		Rollback:        s.rollbackAt,
+		CanRollback:     s.canRollbackLocked(),
+		CanCleanup:      s.phase == PhaseSucceeded && s.backup != nil,
+		AppliedAt:       s.appliedAt,
+		Steps:           s.stepsLocked(),
+		ModelRef:        s.selected,
+		StartupDetail:   s.startup,
+		LaunchReason:    s.cfg.LaunchReason,
+		Recovery:        recovery,
+		Busy:            busy,
+		Permissions:     permissions,
+		Journal:         journal,
+		Install:         install,
+		Upload:          s.diagnosticsViewLocked(),
+		ModelFree:       modelFree,
+		GeneralFallback: s.generalFallback,
+		StartedAt:       s.startedAt,
+		Error:           s.lastError,
+		FailureKind:     s.failureKind,
+		FailureDetail:   s.failureDetail,
+		Version:         1,
 	}
 }
 

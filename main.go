@@ -25,29 +25,31 @@ import (
 var version = "0.1.0"
 
 type options struct {
-	mode          string
-	userData      string
-	executable    string
-	migrations    string
-	locale        string
-	workDir       string
-	backupMode    string
-	model         string
-	verifySeconds int
-	bootSeconds   int
-	parentPID     int
-	reason        string
-	backupFile    string
-	listBackups   bool
-	skipBootCheck bool
-	skipRelaunch  bool
-	keepBackup    bool
-	open          bool
-	noOpen        bool
-	headless      bool
-	acceptRisk    string
-	json          bool
-	help          bool
+	mode            string
+	userData        string
+	executable      string
+	migrations      string
+	releaseFeed     string
+	locale          string
+	workDir         string
+	backupMode      string
+	model           string
+	verifySeconds   int
+	bootSeconds     int
+	parentPID       int
+	reason          string
+	backupFile      string
+	listBackups     bool
+	skipBootCheck   bool
+	skipRelaunch    bool
+	generalFallback bool
+	keepBackup      bool
+	open            bool
+	noOpen          bool
+	headless        bool
+	acceptRisk      string
+	json            bool
+	help            bool
 }
 
 func main() {
@@ -108,6 +110,7 @@ func run(args []string) error {
 		UserData:      opts.userData,
 		Executable:    opts.executable,
 		Migrations:    opts.migrations,
+		ReleaseFeed:   opts.releaseFeed,
 		Locale:        locale,
 		SessionDir:    opts.workDir,
 		BackupMode:    mode,
@@ -151,6 +154,7 @@ func parse(args []string) (options, error) {
 	set.StringVar(&opts.userData, "user-data", "", "override the Cherry Studio user data directory")
 	set.StringVar(&opts.executable, "executable", "", "Cherry Studio executable used for boot verification")
 	set.StringVar(&opts.migrations, "migrations", "", "sqlite-drizzle folder copied out of the app's resources")
+	set.StringVar(&opts.releaseFeed, "release-feed", "", "release feed used for automatic app installation (HTTPS; loopback HTTP for tests)")
 	set.StringVar(&opts.locale, "locale", "", "zh or en")
 	set.StringVar(&opts.workDir, "work-dir", "", "session directory (created under ~/.cherrystudio/doctor by default)")
 	set.StringVar(&opts.backupMode, "backup", string(model.BackupDB), "full, db, or minimal")
@@ -163,6 +167,7 @@ func parse(args []string) (options, error) {
 	set.BoolVar(&opts.listBackups, "list-backups", false, "list backups in the configured local backup directory")
 	set.BoolVar(&opts.skipBootCheck, "skip-boot-check", false, "skip the startup probe (launched from a startup failure)")
 	set.BoolVar(&opts.skipRelaunch, "skip-relaunch", false, "do not relaunch Cherry Studio during verification")
+	set.BoolVar(&opts.generalFallback, "general-fallback", false, "opt in to the general fallback agent with shell access on an isolated workspace copy")
 	set.BoolVar(&opts.keepBackup, "keep-backup", false, "keep the backup archive after cleanup")
 	set.BoolVar(&opts.open, "open", true, "open the repair UI in a browser (default)")
 	set.BoolVar(&opts.noOpen, "no-open", false, "do not open a browser")
@@ -399,9 +404,10 @@ func runHeadless(current *session.Session, opts options) error {
 		modelLabel = snapshot.Recommended
 	}
 	err := current.Start(ctx, session.StartRequest{
-		Model: modelLabel,
-		Mode:  mustMode(opts.backupMode),
-		Risk:  opts.acceptRisk,
+		Model:           modelLabel,
+		Mode:            mustMode(opts.backupMode),
+		Risk:            opts.acceptRisk,
+		GeneralFallback: opts.generalFallback,
 	})
 	snapshot = current.Snapshot()
 	printSnapshot(snapshot, opts.json)
@@ -555,6 +561,7 @@ Flags:
   --user-data <dir>       Override the user data directory
   --executable <path>     Executable used to verify startup
   --migrations <dir>      sqlite-drizzle chain staged by the app (portable/AppImage)
+  --release-feed <url>    Release feed for automatic app installation (default https://releases.cherry-ai.com)
   --locale <zh|en>        UI and confirmation language
   --work-dir <dir>        Session directory
   --backup <mode>         full | db | minimal (default db)
@@ -568,6 +575,7 @@ Flags:
   --list-backups          List ZIP files in the configured local backup directory
   --skip-boot-check       Skip the startup probe (launched from a startup failure)
   --skip-relaunch         Do not relaunch the app during verification
+  --general-fallback      Opt in to the general fallback agent (shell on an isolated workspace copy)
   --keep-backup           Keep the backup after cleanup
   --open                  Open the UI in a browser (default)
   --no-open               Do not open a browser

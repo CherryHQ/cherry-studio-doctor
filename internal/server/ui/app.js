@@ -32,15 +32,15 @@
         },
         {
           title: '哪些数据会离开本机',
-          text: '只有使用 AI 修复时，Doctor 才会把诊断结果和模型读取的文件内容、查询结果发送给你选择的模型服务，发送前会替换其中的 API Key。如果修复仍未成功，Doctor 会询问是否上传脱敏诊断包；只有你明确勾选并点击上传后，才会把修复报告、检查发现、运行环境、修复步骤和备份校验值发送给 Cherry Studio 团队，密钥会被移除。除此之外，Doctor 不会上传数据，也不会在修复时下载其他程序。'
+          text: '只有使用 AI 修复时，Doctor 才会把诊断结果和模型读取的文件内容、查询结果发送给你选择的模型服务，发送前会替换其中的 API Key。如果修复仍未成功，Doctor 会询问是否上传脱敏诊断包；只有你明确勾选并点击上传后，才会把修复报告、检查发现、运行环境、修复步骤和备份校验值发送给 Cherry Studio 团队，密钥会被移除。当应用安装缺失或损坏、版本元数据损坏、数据库由更新版本迁移时，Doctor 会自动从官方发布源下载 Cherry Studio 安装包。除此之外，Doctor 不会上传数据，也不会在修复时下载其他程序。'
         },
         {
           title: '会修改什么',
-          text: '开始诊断时，Doctor 可能启动 Cherry Studio 一次以确认能否正常运行（从启动失败界面打开时会跳过这一步）。需要修复时，会先创建备份（默认标准备份），然后可能修改数据库内容或文件权限、回滚残留日志或 WAL、结束占用数据库的进程，或恢复未完成的备份替换。AI 只在沙盒副本上操作，由 Doctor 校验后写入；验证时会再次启动 Cherry Studio。清理临时文件时默认保留备份。'
+          text: '开始诊断时，Doctor 可能启动 Cherry Studio 一次以确认能否正常运行（从启动失败界面打开时会跳过这一步）。需要修复时，会先创建备份（默认标准备份），然后可能修改数据库内容或文件权限、回滚残留日志或 WAL、结束占用数据库的进程，或恢复未完成的备份替换。AI 只在沙盒副本上操作，由 Doctor 校验后写入；验证时会再次启动 Cherry Studio。清理临时文件时默认保留备份。如果你明确勾选启用通用兜底，且标准修复仍无法解决，Doctor 会让通用智能体在用户数据的隔离副本中运行 shell 命令并修改文件；只有校验通过的副本改动才会写入，写入前会记录可回滚快照。通用 shell 使用当前用户权限，并非操作系统级沙箱。'
         },
         {
           title: '风险与限制',
-          text: 'AI 可能判断错误，修复不保证成功。回滚会恢复到备份时的状态，之后产生的改动会丢失；日志或 WAL 恢复可能丢弃只存在于损坏 WAL 中的事务；结束进程可能丢失未保存内容；备份范围外的文件无法恢复。请先退出 Cherry Studio，不要删除备份。'
+          text: 'AI 可能判断错误，修复不保证成功。回滚会恢复到备份时的状态，之后产生的改动会丢失；日志或 WAL 恢复可能丢弃只存在于损坏 WAL 中的事务；结束进程可能丢失未保存内容；备份范围外的文件无法恢复。启用通用兜底后，shell 命令以当前用户权限运行，可能访问副本之外的文件，副本之外的改动不会自动应用或回滚。请先退出 Cherry Studio，不要删除备份。'
         }
       ],
       healthyTitle: 'Cherry Studio 可以正常启动',
@@ -178,6 +178,23 @@
       fixedModelTitle: '这次修复不需要模型',
       fixedModelDesc:
         'Doctor 发现可以用固定步骤修复的问题：迁移记录与应用内置迁移不一致，或上次会话残留了运行中的任务。修复不需要模型或 API Key，开始前会创建备份，验证失败时自动恢复原始数据。',
+      installModelTitle: '这次修复不需要模型',
+      installModelDesc:
+        'Cherry Studio 安装缺失、可执行文件损坏、版本元数据损坏，或数据库由更新版本迁移时，Doctor 可以直接从官方发布源下载正确版本并替换安装。不会调用模型，也不需要 API Key。',
+      installTitle: '安装或修复 Cherry Studio',
+      installDesc:
+        'Doctor 会下载官方最新稳定版，校验大小与 SHA-512，校验 macOS 签名后先备份已安装的应用，再替换安装；启动验证失败会自动恢复原应用和用户数据。',
+      installTarget: '安装位置',
+      installCurrent: '当前版本',
+      installVersion: '将安装版本',
+      installFeed: '发布源',
+      installBackup: '原应用备份',
+      installUnavailable: '无法自动安装',
+      installProgress: '正在下载、校验并安装 Cherry Studio',
+      riskDescInstall: '修复会下载并替换已安装的 Cherry Studio 应用。请确认你理解风险，然后开始修复。',
+      riskScopeInstall:
+        '校验 SHA-512 与签名后才替换；替换前会先备份原应用和用户数据，启动验证失败时自动恢复原应用和数据。',
+      resultInstallDetail: '官方版本已通过校验和启动验证，原应用与数据备份已保留，可随时回滚。',
       journalTitle: '数据库日志未完成',
       journalDesc:
         '以下残留文件让数据库处于未完成状态。确认后，Doctor 会先按字节备份，再让 SQLite 回滚日志或重放 WAL，并校验完整性。',
@@ -220,6 +237,11 @@
       riskScope: '修复会写入数据库。若验证失败，Doctor 会自动回滚到上面的备份。',
       riskDescFixed: '修复会重写迁移记录或取消中断的任务。请确认你理解风险，然后开始修复。',
       riskScopeFixed: 'Doctor 只修改迁移记录或任务状态；开始前会创建备份，验证失败时会自动恢复原始数据。',
+      generalOptIn: '标准修复失败后启用通用兜底（在用户数据的隔离副本中运行 shell，使用当前用户权限）',
+      riskDescGeneral:
+        '启用通用兜底后，标准修复失败时会在用户数据副本中运行 shell 命令并修改文件。命令使用当前系统用户权限，不是操作系统级沙箱。请确认你理解风险后开始修复。',
+      riskScopeGeneral:
+        '只有工作副本中的改动会在数据库校验后写入，并记录可回滚快照；验证失败会自动恢复。副本之外直接执行的命令不会被应用或回滚。',
       startRepair: '确认并开始修复',
       prevStep: '上一步',
       nextStep: '下一步',
@@ -239,6 +261,8 @@
       activityEmpty: '等待开始…',
       resultOk: '修复成功',
       resultOkDetail: 'Cherry Studio 已重新启动并通过验证，修复结果已写入数据库，现在可以正常使用。',
+      resultGeneralDetail:
+        '通用兜底修复已应用并通过启动验证，应用前的快照与备份已保留，可随时回滚。',
       resultRecoveryDetail:
         '已把恢复前的数据库放回原位，Cherry Studio 已重新启动并通过验证。未完成的恢复记录已停用，原来的备份包仍保留。',
       resultBad: '修复未完成',
@@ -291,7 +315,10 @@
         sqlite_read: '已核对数据库内容',
         sqlite_exec: '已修正数据库记录',
         write_sandbox_file: '已准备修复脚本',
-        commit_fix: '修复已写入数据库',
+        write_workspace_file: '已修改工作区文件',
+        delete_workspace_file: '已删除工作区文件',
+        run_shell: '已执行终端命令',
+        commit_fix: '修复已应用',
         finish: '已总结修复结果'
       },
       report: '下载报告',
@@ -347,6 +374,7 @@
         'restore-complete': '备份已恢复',
         'migration-ledger': '迁移记录不一致',
         'job-interrupted': '中断的任务',
+        'app-install': '安装缺失或损坏',
         'startup-ok': '启动正常',
         'no-issues': '未发现明显问题'
       },
@@ -402,15 +430,15 @@
         },
         {
           title: 'What leaves this machine',
-          text: 'Only when you use AI repair does Doctor send the diagnosis and the file contents or query results the model reads to the model service you choose, with API keys replaced before sending. If the repair still does not succeed, Doctor asks whether to upload a redacted diagnostics bundle; only after you explicitly tick the box and click upload does it send the repair report, findings, runtime details, steps, and backup checksum to the Cherry Studio team, with keys removed. Apart from those two cases, Doctor uploads nothing and downloads nothing during repair.'
+          text: 'Only when you use AI repair does Doctor send the diagnosis and the file contents or query results the model reads to the model service you choose, with API keys replaced before sending. If the repair still does not succeed, Doctor asks whether to upload a redacted diagnostics bundle; only after you explicitly tick the box and click upload does it send the repair report, findings, runtime details, steps, and backup checksum to the Cherry Studio team, with keys removed. When the app is missing or damaged, version metadata is corrupt, or the database was migrated by a newer version, Doctor downloads the Cherry Studio installer from the official release feed. Apart from those cases, Doctor uploads nothing and downloads nothing during repair.'
         },
         {
           title: 'What it changes',
-          text: 'During diagnosis, Doctor may start Cherry Studio once to confirm it runs (skipped when Doctor is opened from the startup-failure screen). When a repair is needed, a backup is created first (standard by default); the repair may then change database contents or file permissions, roll back a leftover journal or WAL, end processes holding the database, or finish an interrupted backup swap. The AI works only on a sandbox copy, and Doctor applies the result after verification; verification restarts Cherry Studio. Cleaning up temporary files keeps the backup.'
+          text: 'During diagnosis, Doctor may start Cherry Studio once to confirm it runs (skipped when Doctor is opened from the startup-failure screen). When a repair is needed, a backup is created first (standard by default); the repair may then change database contents or file permissions, roll back a leftover journal or WAL, end processes holding the database, or finish an interrupted backup swap. The AI works only on a sandbox copy, and Doctor applies the result after verification; verification restarts Cherry Studio. Cleaning up temporary files keeps the backup. If you explicitly opt in to the general fallback and standard repair still cannot resolve the problem, Doctor lets the general agent run shell commands and edit files in an isolated copy of your user data; only validated copy changes are applied, after recording a rollback snapshot. The general shell runs with your current user permissions and is not an OS-level sandbox.'
         },
         {
           title: 'Risks and limits',
-          text: 'The AI can be wrong, and repair is not guaranteed. Rollback restores the backup, so changes made after it are lost; journal or WAL recovery may discard transactions that existed only in a damaged WAL; ending processes may lose unsaved work; files outside the backup scope cannot be restored. Quit Cherry Studio first and do not delete the backup.'
+          text: 'The AI can be wrong, and repair is not guaranteed. Rollback restores the backup, so changes made after it are lost; journal or WAL recovery may discard transactions that existed only in a damaged WAL; ending processes may lose unsaved work; files outside the backup scope cannot be restored. With the general fallback enabled, shell commands run with your current user permissions and may access files outside the copy; changes made directly outside the copy are neither applied nor rolled back. Quit Cherry Studio first and do not delete the backup.'
         }
       ],
       healthyTitle: 'Cherry Studio starts normally',
@@ -549,6 +577,25 @@
       fixedModelTitle: 'No model is needed for this repair',
       fixedModelDesc:
         'Doctor found a problem it fixes with fixed steps: the migration ledger does not match the migrations bundled with the app, or the previous session left jobs marked running. No model or API key is used; a backup is created first and the original data is restored if verification fails.',
+      installModelTitle: 'No model is needed for this repair',
+      installModelDesc:
+        'When the Cherry Studio installation is missing or damaged, its version metadata is corrupt, or the database was migrated by a newer version, Doctor downloads the correct release from the official feed and replaces the app. No model or API key is used.',
+      installTitle: 'Install or repair Cherry Studio',
+      installDesc:
+        'Doctor downloads the latest stable official release, verifies its size and SHA-512 and macOS signature, backs up the installed app, and swaps it into place. If startup verification fails, the previous app and data are restored.',
+      installTarget: 'Install location',
+      installCurrent: 'Installed version',
+      installVersion: 'Version to install',
+      installFeed: 'Release feed',
+      installBackup: 'Previous app backup',
+      installUnavailable: 'Automatic installation unavailable',
+      installProgress: 'Downloading, verifying, and installing Cherry Studio',
+      riskDescInstall:
+        'The repair downloads and replaces the installed Cherry Studio app. Confirm that you understand the risk, then start the repair.',
+      riskScopeInstall:
+        'The app is replaced only after SHA-512 and signature checks; the previous app and user data are backed up first and restored automatically if startup verification fails.',
+      resultInstallDetail:
+        'The official release passed verification and startup checks. The previous app and data backup are retained for rollback.',
       journalTitle: 'The database has an unfinished journal',
       journalDesc:
         'These leftover files leave the database in an unfinished state. After you confirm, Doctor copies the files byte-for-byte, lets SQLite roll back the journal or replay the WAL, and checks integrity.',
@@ -595,6 +642,12 @@
         'The repair writes to the database. If verification fails, Doctor rolls back to the backup above automatically.',
       riskDescFixed: 'The repair rewrites the migration ledger or cancels interrupted jobs. Confirm that you understand the risk, then start the repair.',
       riskScopeFixed: 'Doctor only changes the migration ledger or job rows; a backup is created first and the original data is restored automatically if verification fails.',
+      generalOptIn:
+        'Enable the general fallback if standard repair fails (runs shell in an isolated copy of your user data with your current user permissions)',
+      riskDescGeneral:
+        'With the general fallback enabled, if standard repair fails it runs shell commands and edits files in a copy of your user data. Commands run with your current user permissions and are not an OS-level sandbox. Confirm that you understand the risk, then start the repair.',
+      riskScopeGeneral:
+        'Only changes inside the working copy are applied after database validation, with a rollback snapshot recorded first; startup verification failure restores it automatically. Commands run directly outside the copy are neither applied nor rolled back.',
       startRepair: 'Confirm and start repair',
       prevStep: 'Back',
       nextStep: 'Next',
@@ -616,6 +669,8 @@
       resultOk: 'Repair succeeded',
       resultOkDetail:
         'Cherry Studio restarted and passed verification. The fix is in the database, and the app is ready to use.',
+      resultGeneralDetail:
+        'The general fallback fix was applied and passed startup verification. The pre-apply snapshot and backup are retained for rollback.',
       resultRecoveryDetail:
         'The previous database is back in place and Cherry Studio restarted and passed verification. The unfinished restore record is disabled, and the original backup archive is untouched.',
       resultBad: 'Repair did not finish',
@@ -670,7 +725,10 @@
         sqlite_read: 'Inspected the database contents',
         sqlite_exec: 'Corrected the database records',
         write_sandbox_file: 'Prepared the repair script',
-        commit_fix: 'Applied the fix to the database',
+        write_workspace_file: 'Edited a workspace file',
+        delete_workspace_file: 'Removed a workspace file',
+        run_shell: 'Ran a shell command',
+        commit_fix: 'Applied the fix',
         finish: 'Wrapped up the repair'
       },
       report: 'Download report',
@@ -727,6 +785,7 @@
         'restore-complete': 'Backup restored',
         'migration-ledger': 'Migration ledger mismatch',
         'job-interrupted': 'Interrupted jobs',
+        'app-install': 'App installation needs repair',
         'startup-ok': 'Startup check passed',
         'no-issues': 'No obvious problems'
       },
@@ -787,6 +846,7 @@
   let shuttingDown = false
   let backupBusy = false
   let uploadConsent = false
+  let generalFallback = false
   let manualDraft = { provider: '', model: '', baseUrl: '', apiKey: '' }
   let manualOpen = null
 
@@ -930,8 +990,21 @@
       Boolean(state && state.busy && !state.busy.blocked) ||
       Boolean(state && state.permissions && !state.permissions.blocked) ||
       Boolean(state && state.journal) ||
-      Boolean(state && state.modelFree) ||
+      Boolean(state && state.modelFree && !(state.install && state.install.error)) ||
       Boolean(selectedLabel(state))
+    )
+  }
+
+  function generalFallbackEligible() {
+    return Boolean(
+      state &&
+        !state.recovery &&
+        !state.busy &&
+        !state.permissions &&
+        !state.journal &&
+        !state.install &&
+        !state.modelFree &&
+        selectedLabel(state)
     )
   }
 
@@ -963,21 +1036,23 @@
         break
       case 'model':
         blocks.push(
-          state.modelFree
-            ? modelFreeCard()
-            : state.recovery
-              ? recoveryModelCard()
-              : state.busy
-                ? busyModelCard()
-                : state.permissions
-                  ? permModelCard()
-                  : state.journal
-                    ? journalModelCard()
-                    : state.candidates?.length
-                      ? modelCard()
-                      : ['ready', 'failed', 'rolled-back'].includes(phase)
-                        ? noModelCard()
-                        : activityCard()
+          state.install
+            ? installModelCard()
+            : state.modelFree
+              ? modelFreeCard()
+              : state.recovery
+                ? recoveryModelCard()
+                : state.busy
+                  ? busyModelCard()
+                  : state.permissions
+                    ? permModelCard()
+                    : state.journal
+                      ? journalModelCard()
+                      : state.candidates?.length
+                        ? modelCard()
+                        : ['ready', 'failed', 'rolled-back'].includes(phase)
+                          ? noModelCard()
+                          : activityCard()
         )
         break
       case 'confirm':
@@ -993,6 +1068,9 @@
         } else if (state.journal && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
           blocks.push(journalCard())
           blocks.push(riskCard())
+        } else if (state.install && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
+          blocks.push(installCard())
+          if (!state.install.error) blocks.push(riskCard())
         } else if (state.modelFree && !state.backup && ['ready', 'failed', 'rolled-back'].includes(phase)) {
           blocks.push(modelFreeCard())
           blocks.push(riskCard())
@@ -1405,6 +1483,39 @@
     </section>`
   }
 
+  function installModelCard() {
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('installModelTitle'))}</h2><p class="card-desc">${esc(t('installModelDesc'))}</p></div>
+      </div>
+    </section>`
+  }
+
+  function installCard() {
+    const install = state.install || {}
+    const rows = []
+    if (install.target) rows.push([t('installTarget'), install.target])
+    if (install.currentVersion) rows.push([t('installCurrent'), install.currentVersion])
+    if (install.version) rows.push([t('installVersion'), install.version])
+    if (install.feed && !install.error) rows.push([t('installFeed'), install.feed])
+    if (install.backupPath) rows.push([t('installBackup'), install.backupPath])
+    const errorBlock = install.error
+      ? `<div class="risk-warning">${ICONS.alert}<span>${esc(t('installUnavailable'))}: ${esc(install.error)}</span></div>
+         <div class="inline-actions">
+           <button class="button ghost small" id="retryDiagnosis" ${busyAction === 'prepare' ? 'disabled' : ''}>
+             ${busyAction === 'prepare' ? '<span class="spinner"></span>' : ''}${esc(t('retryDiagnosis'))}
+           </button>
+         </div>`
+      : ''
+    return `<section class="card">
+      <div class="card-head">
+        <div><h2 class="card-title">${esc(t('installTitle'))}</h2><p class="card-desc">${esc(t('installDesc'))}</p></div>
+      </div>
+      ${rows.length ? `<dl class="kv">${rows.map(([label, value]) => `<dt>${esc(label)}</dt><dd class="mono">${esc(value)}</dd>`).join('')}</dl>` : ''}
+      ${errorBlock}
+    </section>`
+  }
+
   function modelFreeCard() {
     return `<section class="card">
       <div class="card-head">
@@ -1498,34 +1609,52 @@
   }
 
   function riskCard() {
+    const install = Boolean(state.install)
     const busy = Boolean(state.busy)
     const permissions = Boolean(state.permissions)
     const journal = Boolean(state.journal)
-    const fixed = Boolean(state.modelFree) && !busy && !permissions && !journal && !state.recovery
-    const desc = busy
-      ? t('riskDescBusy')
-      : permissions
-        ? t('riskDescPerm')
-        : journal
-          ? t('riskDescJournal')
-          : fixed
-            ? t('riskDescFixed')
-            : t('riskDesc')
-    const scope = busy
-      ? t('riskScopeBusy')
-      : permissions
-        ? t('riskScopePerm')
-        : journal
-          ? t('riskScopeJournal')
-          : fixed
-            ? t('riskScopeFixed')
-            : t('riskScope')
+    const fixed = Boolean(state.modelFree) && !install && !busy && !permissions && !journal && !state.recovery
+    const fallbackEligible = generalFallbackEligible()
+    const general = fallbackEligible && generalFallback
+    const desc = general
+      ? t('riskDescGeneral')
+      : install
+        ? t('riskDescInstall')
+        : busy
+          ? t('riskDescBusy')
+          : permissions
+            ? t('riskDescPerm')
+            : journal
+              ? t('riskDescJournal')
+              : fixed
+                ? t('riskDescFixed')
+                : t('riskDesc')
+    const scope = general
+      ? t('riskScopeGeneral')
+      : install
+        ? t('riskScopeInstall')
+        : busy
+          ? t('riskScopeBusy')
+          : permissions
+            ? t('riskScopePerm')
+            : journal
+              ? t('riskScopeJournal')
+              : fixed
+                ? t('riskScopeFixed')
+                : t('riskScope')
+    const optIn = fallbackEligible
+      ? `<label class="upload-consent fallback-opt">
+          <input type="checkbox" id="generalFallback" ${generalFallback ? 'checked' : ''} />
+          <span>${esc(t('generalOptIn'))}</span>
+        </label>`
+      : ''
     return `<section class="card">
       <div class="card-head">
         <div><h2 class="card-title">${esc(t('riskTitle'))}</h2><p class="card-desc">${esc(desc)}</p></div>
       </div>
       <div class="risk">
         <div class="risk-warning">${ICONS.alert}<span>${esc(scope)}</span></div>
+        ${optIn}
       </div>
     </section>`
   }
@@ -1593,6 +1722,7 @@
   }
 
   function progressText(phase) {
+    if (state.install && phase === 'repairing') return t('installProgress')
     if (state.recovery && phase === 'repairing') return t('recoveryProgress')
     if (state.busy && phase === 'repairing') return t('busyProgress')
     if (state.permissions && phase === 'repairing') return t('permProgress')
@@ -1688,15 +1818,19 @@
             ? t('resultCancelled')
             : t('resultBad')
     const detail = ok
-      ? state.recovery
-        ? t('resultRecoveryDetail')
-        : state.busy
-          ? t('resultBusyDetail')
-          : state.permissions
-            ? t('resultPermDetail')
-            : state.journal
-              ? t('resultJournalDetail')
-              : t('resultOkDetail')
+      ? state.install
+        ? t('resultInstallDetail')
+        : state.recovery
+          ? t('resultRecoveryDetail')
+          : state.busy
+            ? t('resultBusyDetail')
+            : state.permissions
+              ? t('resultPermDetail')
+              : state.journal
+                ? t('resultJournalDetail')
+                : state.generalFallback
+                  ? t('resultGeneralDetail')
+                  : t('resultOkDetail')
       : rollbackFailed
         ? t('resultRollbackFailedDetail')
         : rolled
@@ -1709,6 +1843,8 @@
         ? `<p class="result-detail result-reason"><strong>${esc(t('reason'))}</strong> ${esc(state.failureDetail)}</p>`
         : ''
     const rows = []
+    if (state.install?.version) rows.push([t('installVersion'), state.install.version])
+    if (state.install?.target) rows.push([t('installTarget'), state.install.target])
     if (state.modelRef) rows.push([t('modelUsed'), state.modelRef])
     if (state.backup) rows.push([t('backupArchive'), state.backup.path])
     if (state.backup?.size) rows.push([t('backupSize'), formatBytes(state.backup.size)])
@@ -2246,6 +2382,14 @@
       })
     })
 
+    const generalFallbackBox = el('generalFallback')
+    if (generalFallbackBox) {
+      generalFallbackBox.addEventListener('change', () => {
+        generalFallback = generalFallbackBox.checked
+        render()
+      })
+    }
+
     const startButton = el('startButton')
     if (startButton) {
       startButton.addEventListener('click', async () => {
@@ -2257,9 +2401,11 @@
             body: JSON.stringify({
               model: selectedLabel(state),
               mode: state.backupMode,
-              confirmed: true
+              confirmed: true,
+              generalFallback: generalFallbackEligible() && generalFallback
             })
           })
+          generalFallback = false
         } catch (error) {
           busyAction = ''
           render()

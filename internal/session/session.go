@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/CherryHQ/cherry-studio-doctor/internal/agent"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/appinstall"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/backup"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/cleanup"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/diagnostics"
@@ -32,6 +33,7 @@ import (
 	"github.com/CherryHQ/cherry-studio-doctor/internal/sqlitex"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/userbackup"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/verify"
+	"github.com/CherryHQ/cherry-studio-doctor/internal/workspace"
 )
 
 type Phase string
@@ -58,6 +60,7 @@ type Config struct {
 	UserData      string
 	Executable    string
 	Migrations    string
+	ReleaseFeed   string
 	Locale        string
 	SessionDir    string
 	BackupMode    model.BackupMode
@@ -127,7 +130,7 @@ type Activity struct {
 
 // NoticeVersion identifies the informed-use notice shown on the start screen.
 // Bump it whenever the notice text or the disclosed behavior changes.
-const NoticeVersion = "notice-v2"
+const NoticeVersion = "notice-v4"
 
 type noticeState struct {
 	Version        string `json:"version"`
@@ -185,15 +188,17 @@ type Snapshot struct {
 	Busy           *occupancy.View     `json:"busy,omitempty"`
 	Permissions    *fileperm.View      `json:"permissions,omitempty"`
 	Journal        *sqliterepair.View  `json:"journal,omitempty"`
+	Install        *InstallView        `json:"install,omitempty"`
 	Upload         *DiagnosticsView    `json:"upload,omitempty"`
 	// ModelFree is set when a fixed repair branch was selected, so the UI and
 	// headless mode do not require a model or API key.
-	ModelFree     bool   `json:"modelFree,omitempty"`
-	StartedAt     string `json:"startedAt,omitempty"`
-	Error         string `json:"error,omitempty"`
-	FailureKind   string `json:"failureKind,omitempty"`
-	FailureDetail string `json:"failureDetail,omitempty"`
-	Version       int    `json:"version"`
+	ModelFree       bool   `json:"modelFree,omitempty"`
+	GeneralFallback bool   `json:"generalFallback,omitempty"`
+	StartedAt       string `json:"startedAt,omitempty"`
+	Error           string `json:"error,omitempty"`
+	FailureKind     string `json:"failureKind,omitempty"`
+	FailureDetail   string `json:"failureDetail,omitempty"`
+	Version         int    `json:"version"`
 }
 
 // DiagnosticsView is the explicit, opt-in upload state shown after a repair
@@ -206,6 +211,24 @@ type DiagnosticsView struct {
 	ReportURL string `json:"reportUrl,omitempty"`
 }
 
+type InstallView struct {
+	Feed           string `json:"feed,omitempty"`
+	Target         string `json:"target,omitempty"`
+	Executable     string `json:"executable,omitempty"`
+	CurrentVersion string `json:"currentVersion,omitempty"`
+	Version        string `json:"version,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	Error          string `json:"error,omitempty"`
+	Installed      bool   `json:"installed,omitempty"`
+	BackupPath     string `json:"backupPath,omitempty"`
+}
+
+type installPlan struct {
+	Plan         appinstall.Plan
+	RequireNewer bool
+	Detail       string
+}
+
 type migrationPlan struct {
 	Folder string
 	View   migrationchain.View
@@ -216,44 +239,52 @@ type Session struct {
 	secrets *redact.Secrets
 	mu      sync.Mutex
 
-	phase         Phase
-	findings      []model.Finding
-	candidates    []model.Candidate
-	views         []CandidateView
-	attempts      []providers.Attempt
-	recommended   string
-	selected      string
-	backup        *model.BackupResult
-	ledger        *ledger.Ledger
-	activity      []Activity
-	outcome       string
-	summary       string
-	reportPath    string
-	rollbackAt    string
-	appliedAt     string
-	lastError     string
-	failureKind   string
-	failureDetail string
-	cancel        context.CancelFunc
-	registry      *providers.Registry
-	defaults      string
-	logsDir       string
-	bootConfig    string
-	dbPath        string
-	userData      string
-	dataSource    string
-	startup       string
-	startedAt     string
-	finishedAt    string
-	recovery      *restore.StrandedPlan
-	recoveryApply *restore.ApplyResult
-	busy          *occupancy.View
-	permissions   *fileperm.View
-	journal       *sqliterepair.View
-	journalTried  bool
-	migration     *migrationPlan
-	interrupted   *jobs.View
-	noticeAck     bool
+	phase            Phase
+	findings         []model.Finding
+	candidates       []model.Candidate
+	views            []CandidateView
+	attempts         []providers.Attempt
+	recommended      string
+	selected         string
+	backup           *model.BackupResult
+	ledger           *ledger.Ledger
+	activity         []Activity
+	outcome          string
+	summary          string
+	reportPath       string
+	rollbackAt       string
+	appliedAt        string
+	workspaceUndo    string
+	generalFallback  bool
+	generalRequested bool
+	lastError        string
+	failureKind      string
+	failureDetail    string
+	cancel           context.CancelFunc
+	registry         *providers.Registry
+	defaults         string
+	logsDir          string
+	bootConfig       string
+	dbPath           string
+	userData         string
+	dataSource       string
+	startup          string
+	startedAt        string
+	finishedAt       string
+	recovery         *restore.StrandedPlan
+	recoveryApply    *restore.ApplyResult
+	busy             *occupancy.View
+	permissions      *fileperm.View
+	journal          *sqliterepair.View
+	journalTried     bool
+	migration        *migrationPlan
+	migrationAhead   bool
+	interrupted      *jobs.View
+	noticeAck        bool
+	install          *installPlan
+	installResult    *appinstall.Installed
+	probeAttempted   bool
+	probeExecFail    bool
 
 	uploadClient    *diagnostics.Client
 	uploadMu        sync.Mutex
@@ -418,7 +449,10 @@ func (s *Session) resetAfterRestore(userData string, result *userbackup.RestoreR
 	s.journal = nil
 	s.journalTried = false
 	s.migration = nil
+	s.migrationAhead = false
 	s.interrupted = nil
+	s.install = nil
+	s.installResult = nil
 	s.candidates = nil
 	s.views = nil
 	s.attempts = nil
@@ -431,6 +465,8 @@ func (s *Session) resetAfterRestore(userData string, result *userbackup.RestoreR
 	s.reportPath = ""
 	s.rollbackAt = ""
 	s.appliedAt = ""
+	s.workspaceUndo = ""
+	s.generalFallback = false
 	s.lastError = ""
 	s.failureKind = ""
 	s.failureDetail = ""
@@ -692,7 +728,13 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 	s.journal = nil
 	s.recovery = nil
 	s.migration = nil
+	s.migrationAhead = false
 	s.interrupted = nil
+	s.install = nil
+	s.probeAttempted = false
+	s.probeExecFail = false
+	s.workspaceUndo = ""
+	s.generalFallback = false
 	s.mu.Unlock()
 
 	resolved := paths.Locate(s.cfg.Platform, s.cfg.Home, s.cfg.Env, s.cfg.Executable, s.cfg.UserData)
@@ -863,6 +905,10 @@ func (s *Session) Prepare(ctx context.Context, force bool) error {
 		s.enterInterrupted(userData, dbPath, *interrupted)
 		return nil
 	}
+	if s.detectInstall() {
+		s.enterInstall(ctx, userData, dbPath)
+		return nil
+	}
 
 	fingerprint, _ := preflight.Fingerprint(dbPath)
 	s.mu.Lock()
@@ -995,6 +1041,9 @@ func (s *Session) startupCheck() (bool, string) {
 	if s.cfg.BootCheckSeconds <= 0 || s.cfg.SkipBootCheck {
 		return false, ""
 	}
+	s.mu.Lock()
+	s.probeAttempted = true
+	s.mu.Unlock()
 	s.addActivity(Activity{Kind: "step", Summary: s.text("Checking whether Cherry Studio starts", "正在检查 Cherry Studio 能否正常启动")})
 	if verify.IsAlive("", 0) {
 		return true, s.text("Cherry Studio is already running.", "Cherry Studio 正在运行。")
@@ -1006,6 +1055,9 @@ func (s *Session) startupCheck() (bool, string) {
 	fatalBefore := len(preflight.Logs(s.logsDir))
 	launch := verify.LaunchApp(executable)
 	if !launch.Started {
+		s.mu.Lock()
+		s.probeExecFail = true
+		s.mu.Unlock()
 		return false, launch.Detail
 	}
 	deadline := time.Now().Add(time.Duration(s.cfg.BootCheckSeconds) * time.Second)
@@ -1022,10 +1074,11 @@ func (s *Session) startupCheck() (bool, string) {
 }
 
 type StartRequest struct {
-	Model     string           `json:"model"`
-	Mode      model.BackupMode `json:"mode"`
-	Risk      string           `json:"risk"`
-	Confirmed bool             `json:"confirmed"`
+	Model           string           `json:"model"`
+	Mode            model.BackupMode `json:"mode"`
+	Risk            string           `json:"risk"`
+	Confirmed       bool             `json:"confirmed"`
+	GeneralFallback bool             `json:"generalFallback"`
 }
 
 func (s *Session) Start(ctx context.Context, request StartRequest) error {
@@ -1113,11 +1166,16 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	if migration == nil && interrupted != nil && len(interrupted.Running) > 0 {
 		return s.startInterrupted(runCtx, *interrupted)
 	}
+	if s.install != nil {
+		return s.startInstall(runCtx, *s.install)
+	}
 	if recovery != nil {
 		return s.startRecovery(runCtx)
 	}
 
 	s.mu.Lock()
+	s.generalFallback = false
+	s.workspaceUndo = ""
 	candidate := s.findCandidate(request.Model)
 	if candidate == nil && s.recommended != "" {
 		candidate = s.findCandidate(s.recommended)
@@ -1188,10 +1246,11 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 	s.addActivity(Activity{Kind: "backup", Name: result.Path, Summary: result.SHA256, OK: true})
 
 	fallbacks := s.fallbackCandidates(*candidate)
+	chain := append([]model.Candidate{*candidate}, fallbacks...)
 	s.phaseSet(PhaseRepair)
 	success := false
 	var lastErr error
-	for index, active := range append([]model.Candidate{*candidate}, fallbacks...) {
+	for index, active := range chain {
 		if runCtx.Err() != nil {
 			lastErr = errors.New(cancelText)
 			break
@@ -1232,7 +1291,7 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 			Emit: func(event agent.Event) {
 				s.addActivity(Activity{Kind: event.Kind, Name: event.Name, Summary: event.Summary, OK: event.OK, Text: event.Text})
 			},
-			OnCommit: func() {
+			OnCommit: func() error {
 				s.mu.Lock()
 				s.appliedAt = model.Now()
 				if s.ledger != nil {
@@ -1240,6 +1299,7 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 					_ = ledger.Save(s.ledger)
 				}
 				s.mu.Unlock()
+				return nil
 			},
 		})
 		runResult, runErr := runner.Run(runCtx)
@@ -1267,6 +1327,125 @@ func (s *Session) Start(ctx context.Context, request StartRequest) error {
 		}
 		success = true
 		break
+	}
+
+	s.mu.Lock()
+	appliedBeforeFallback := s.appliedAt != ""
+	s.mu.Unlock()
+	if !success && !appliedBeforeFallback && request.GeneralFallback && runCtx.Err() == nil {
+		s.mu.Lock()
+		s.generalFallback = true
+		s.mu.Unlock()
+		s.addActivity(Activity{
+			Kind:    "step",
+			Summary: s.text("Standard repair did not apply a fix. Running the opt-in general fallback in an isolated workspace copy.", "标准修复未应用改动，正在隔离工作副本中运行已确认启用的通用兜底智能体。"),
+			OK:      true,
+		})
+		for index, active := range chain {
+			if runCtx.Err() != nil {
+				lastErr = errors.New(cancelText)
+				break
+			}
+			if index > 0 {
+				s.addActivity(Activity{Kind: "log", Summary: s.text("Switching fallback model to ", "正在切换兜底模型为 ") + active.ProviderID + "::" + active.ModelID, OK: true})
+			}
+			ws, err := workspace.New(workspace.Options{
+				UserData: s.userData,
+				DBPath:   s.dbPath,
+				Root:     filepath.Join(s.cfg.SessionDir, "general-workspace"),
+				Home:     filepath.Join(s.cfg.SessionDir, "general-home"),
+				Tmp:      filepath.Join(s.cfg.SessionDir, "general-tmp"),
+				UndoDir:  filepath.Join(s.cfg.SessionDir, "general-undo"),
+			})
+			if err != nil {
+				lastErr = fmt.Errorf("could not prepare the general workspace: %w", err)
+				s.addActivity(Activity{Kind: "error", Summary: lastErr.Error(), OK: false})
+				break
+			}
+			s.mu.Lock()
+			s.selected = active.ProviderID + "::" + active.ModelID
+			s.appliedAt = ""
+			if s.ledger != nil {
+				s.ledger.Update(func(l *ledger.Ledger) {
+					l.Model = &ledger.ModelRef{ProviderID: active.ProviderID, ModelID: active.ModelID}
+					l.AppliedAt = ""
+				})
+				_ = ledger.Save(s.ledger)
+			}
+			s.mu.Unlock()
+
+			sandbox := filepath.Join(s.cfg.SessionDir, "sandbox")
+			_ = os.RemoveAll(sandbox)
+			activeWorkspace := ws
+			runner := agent.New(agent.Options{
+				Candidate:     active,
+				UserData:      ws.Root(),
+				Database:      ws.DBPath(),
+				LogsDir:       s.logsDir,
+				SandboxDir:    sandbox,
+				WorkDir:       s.cfg.SessionDir,
+				BootConfig:    s.bootConfig,
+				Findings:      s.findings,
+				Secrets:       s.secrets,
+				General:       true,
+				WorkspaceDir:  ws.Root(),
+				WorkspaceDB:   ws.DBPath(),
+				WorkspaceHome: ws.Home(),
+				WorkspaceTmp:  ws.Tmp(),
+				Emit: func(event agent.Event) {
+					s.addActivity(Activity{Kind: event.Kind, Name: event.Name, Summary: event.Summary, OK: event.OK, Text: event.Text})
+				},
+				OnCommit: func() error {
+					changes, err := activeWorkspace.Apply()
+					if err != nil {
+						return err
+					}
+					s.mu.Lock()
+					s.appliedAt = model.Now()
+					s.workspaceUndo = activeWorkspace.UndoDir()
+					if s.ledger != nil {
+						s.ledger.Update(func(l *ledger.Ledger) { l.AppliedAt = s.appliedAt })
+						_ = ledger.Save(s.ledger)
+					}
+					s.mu.Unlock()
+					s.addActivity(Activity{
+						Kind:    "step",
+						Name:    "workspace",
+						Summary: s.text("Applied workspace changes: ", "已应用工作区改动：") + strings.Join(changes, ", "),
+						OK:      true,
+					})
+					return nil
+				},
+			})
+			runResult, runErr := runner.Run(runCtx)
+			runner.Close()
+			_ = os.RemoveAll(sandbox)
+			_ = ws.RemoveWork()
+			if runErr != nil {
+				lastErr = runErr
+				s.addActivity(Activity{Kind: "error", Summary: runErr.Error(), OK: false})
+				s.mu.Lock()
+				applied := s.appliedAt != ""
+				s.mu.Unlock()
+				if applied || runCtx.Err() != nil {
+					break
+				}
+				_ = os.RemoveAll(ws.UndoDir())
+				continue
+			}
+			s.mu.Lock()
+			applied := s.appliedAt != ""
+			s.summary = runResult.Summary
+			s.mu.Unlock()
+			s.addActivity(Activity{Kind: "result", Summary: runResult.Summary, OK: runResult.Fixed})
+			if !applied {
+				lastErr = errors.New("the general fallback agent did not apply a fix")
+				_ = os.RemoveAll(ws.UndoDir())
+				continue
+			}
+			success = true
+			break
+		}
 	}
 
 	if !success {
@@ -1384,12 +1563,32 @@ func (s *Session) rollbackLocked() (string, error) {
 	bootConfig := s.bootConfig
 	plan := s.recovery
 	applied := s.recoveryApply
+	installed := s.installResult
+	workspaceUndo := s.workspaceUndo
 	s.mu.Unlock()
 	if backupResult == nil {
 		return "", errors.New("no backup is available")
 	}
+	if workspaceUndo != "" {
+		if err := workspace.RestoreUndo(workspaceUndo); err != nil {
+			return "", fmt.Errorf("restoring the general workspace snapshot failed: %w", err)
+		}
+		s.mu.Lock()
+		s.workspaceUndo = ""
+		s.mu.Unlock()
+	}
+	if installed != nil {
+		if err := installed.Undo(); err != nil {
+			return "", fmt.Errorf("restoring the previous app failed: %w", err)
+		}
+		s.mu.Lock()
+		s.installResult = nil
+		s.mu.Unlock()
+	}
 	location := ""
-	if applied != nil && plan != nil {
+	if workspaceUndo != "" {
+		location = backupResult.Path
+	} else if applied != nil && plan != nil {
 		if err := restore.UndoStranded(*plan, applied); err != nil {
 			return "", err
 		}
@@ -1457,10 +1656,16 @@ func (s *Session) Cleanup(keepBackup bool) error {
 	}
 	backupPath := s.backup.Path
 	applied := s.recoveryApply
+	installed := s.installResult
 	s.mu.Unlock()
 	if applied != nil {
 		if err := restore.DiscardStranded(applied); err != nil {
 			s.log("could not remove the quarantined restore staging: " + err.Error())
+		}
+	}
+	if installed != nil && !keepBackup {
+		if err := installed.DiscardBackup(); err != nil {
+			s.log("could not remove the previous app backup: " + err.Error())
 		}
 	}
 	removed := cleanup.Session(cleanup.Options{SessionDir: s.cfg.SessionDir, KeepBackup: keepBackup, BackupPath: backupPath})

@@ -41,7 +41,17 @@ A restore interrupted during its final swap can leave the previous database besi
 4. It creates a backup, verifies the archive, and shows what the repair may change. Choose the backup scope; a smaller scope restores less.
 5. Click **Confirm and start repair** to acknowledge the risk. The repair agent then runs with your data directory in scope. **You carry the risk.**
 6. The agent edits a sandbox copy. Nothing in your live data changes until it commits the tested result, and the database is replaced only after an integrity check passes.
-7. Doctor starts Cherry Studio and checks that it stays open. If it still fails, Doctor restores the backup and starts the app again. You can also roll back manually from the result page.
+7. Optionally, before starting, tick **Enable the general fallback if standard repair fails**. Standard repair runs first; only if it applies no fix does the general fallback agent start.
+8. Doctor starts Cherry Studio and checks that it stays open. If it still fails, Doctor restores the backup (or the general fallback undo snapshot) and starts the app again. You can also roll back manually from the result page.
+
+## Opt-in general fallback
+
+For problems the standard agent cannot express, the confirmation card offers an unchecked opt-in checkbox (or pass `--general-fallback` in `run` mode). After standard repair finishes without applying a fix, the general agent gets `run_shell` plus workspace file, delete, and SQLite tools.
+
+- The agent works on an isolated copy of the user data directory; `HOME` and temporary directories inside that shell point into the workspace.
+- Shell commands are non-interactive, have a timeout and output cap, and use the current user's OS permissions. This is not an OS-level sandbox: the model can run arbitrary commands with your account's permissions, so commands that touch files outside the workspace are not applied or rolled back. Do not enable this option if you do not accept that risk.
+- Workspace file tools refuse direct database/sidecar writes (use `sqlite_exec`) and refuse paths that cross symlinks or leave the workspace.
+- `commit_fix` validates the workspace database with `quick_check`, snapshots every original file and database sidecar into an undo directory, and applies only the workspace diff. Startup verification failure or manual rollback restores that snapshot; if the agent never commits, live data stays untouched.
 
 ## When the database is in use
 
@@ -84,6 +94,6 @@ Doctor signs the archive and sends it to Cherry Studio's diagnostics service, wh
 ## Limits
 
 - Only OpenAI-compatible providers with tool calling are validated. The API key may be left empty for local endpoints that do not require one. OAuth, IAM, Anthropic-only, Gemini-only, and Cherry-managed providers are not supported in this version.
-- The agent has no shell. If a repair needs commands the tool set does not express, it stops and reports what is missing.
+- The standard agent has no shell; if a repair needs commands its tool set cannot express, it stops and reports what is missing. The general fallback is opt-in and runs shell commands with your current user permissions, not in an OS-level sandbox; review its warning before enabling it.
 - Repairs are limited by the model's judgment and by the backup scope. Files created outside the backed-up scope are not restored.
 - A direct restore keeps live `Data` entries that are absent from the backup. When the backup's migration ledger diverged but its schema matches the installed app, Doctor rewrites only `__drizzle_migrations` before startup verification. A backup whose schema lacks expected objects, or that was migrated by a newer app, is blocked by the preview.

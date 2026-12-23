@@ -103,20 +103,65 @@ func (f *fakeModel) handler(t *testing.T) http.HandlerFunc {
 			writer.WriteHeader(step.status)
 			return
 		}
-		message := map[string]any{"content": step.content}
-		if len(step.calls) > 0 {
-			var calls []map[string]any
-			for index, call := range step.calls {
-				calls = append(calls, map[string]any{
-					"id":       "call-" + string(rune('a'+index)),
-					"type":     "function",
-					"function": map[string]any{"name": call.name, "arguments": call.arguments},
-				})
-			}
-			message["tool_calls"] = calls
-		}
-		writeChoice(t, writer, http.StatusOK, message)
+		writeStreamChoice(t, writer, step.content, step.calls)
 	}
+}
+
+func writeStreamChoice(t *testing.T, writer http.ResponseWriter, content string, calls []agentCall) {
+	t.Helper()
+	writer.Header().Set("Content-Type", "text/event-stream")
+	writer.WriteHeader(http.StatusOK)
+	flusher, _ := writer.(http.Flusher)
+	send := func(value any) {
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Errorf("encode stream chunk: %v", err)
+			return
+		}
+		line := append([]byte("data: "), data...)
+		line = append(line, '\n', '\n')
+		if _, err := writer.Write(line); err != nil {
+			t.Errorf("write stream chunk: %v", err)
+			return
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	chunk := func(delta map[string]any, finish any) map[string]any {
+		return map[string]any{
+			"id":      "chatcmpl-test",
+			"object":  "chat.completion.chunk",
+			"created": 1,
+			"model":   "test-model",
+			"choices": []map[string]any{{
+				"index":         0,
+				"delta":         delta,
+				"finish_reason": finish,
+			}},
+		}
+	}
+	if content != "" || len(calls) == 0 {
+		send(chunk(map[string]any{"role": "assistant", "content": content}, nil))
+	}
+	for callIndex, call := range calls {
+		send(chunk(map[string]any{
+			"tool_calls": []map[string]any{{
+				"index": callIndex,
+				"id":    "call-" + string(rune('a'+callIndex)),
+				"type":  "function",
+				"function": map[string]any{
+					"name":      call.name,
+					"arguments": call.arguments,
+				},
+			}},
+		}, nil))
+	}
+	finish := "stop"
+	if len(calls) > 0 {
+		finish = "tool_calls"
+	}
+	send(chunk(map[string]any{}, finish))
 }
 
 func writeChoice(t *testing.T, writer http.ResponseWriter, status int, message map[string]any) {
@@ -638,6 +683,143 @@ func TestStartFailsWithoutACommitAndKeepsTheDatabase(t *testing.T) {
 	}
 	if e.migrationCount(t) != 0 {
 		t.Fatal("live database changed without a commit")
+	}
+}
+
+func TestGeneralFallbackRunsAfterStandardRepairFailsAndRollsBack(t *testing.T) {
+	e := newEnv(t, []agentStep{
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Standard repair could not fix this."}`}}},
+		{calls: []agentCall{{name: "write_workspace_file", arguments: `{"path":"config.json","content":"{\"theme\":\"dark\"}"}`}}},
+		{calls: []agentCall{{name: "sqlite_exec", arguments: insertMigrationSQL()}}},
+		{calls: []agentCall{{name: "commit_fix", arguments: `{"summary":"general workspace fix"}`}}},
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Fixed configuration and database."}`}}},
+	}, testdb.Options{})
+	configPath := filepath.Join(e.userData, "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"theme":"light"}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Start(t.Context(), StartRequest{GeneralFallback: true}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseSucceeded || !snapshot.GeneralFallback {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	config, err := os.ReadFile(configPath)
+	if err != nil || string(config) != `{"theme":"dark"}` {
+		t.Fatalf("live config = %q err=%v", config, err)
+	}
+	if count := e.migrationCount(t); count != 1 {
+		t.Fatalf("live migrations = %d", count)
+	}
+	if !snapshot.CanRollback {
+		t.Fatal("general fallback success should offer rollback")
+	}
+	if err := e.session.Rollback(); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	config, err = os.ReadFile(configPath)
+	if err != nil || string(config) != `{"theme":"light"}` {
+		t.Fatalf("restored config = %q err=%v", config, err)
+	}
+	if count := e.migrationCount(t); count != 0 {
+		t.Fatalf("restored migrations = %d", count)
+	}
+}
+
+func TestGeneralFallbackIsOptIn(t *testing.T) {
+	e := newEnv(t, []agentStep{
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Standard repair could not fix this."}`}}},
+	}, testdb.Options{})
+	configPath := filepath.Join(e.userData, "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"theme":"light"}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Start(t.Context(), StartRequest{}); err == nil {
+		t.Fatal("expected standard repair to fail")
+	}
+	if snapshot := e.session.Snapshot(); snapshot.Phase != PhaseFailed || snapshot.GeneralFallback {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	e.fake.mu.Lock()
+	requests := e.fake.index
+	e.fake.mu.Unlock()
+	if requests != 1 {
+		t.Fatalf("model requests = %d, general fallback should not run without opt-in", requests)
+	}
+	config, err := os.ReadFile(configPath)
+	if err != nil || string(config) != `{"theme":"light"}` {
+		t.Fatalf("live config = %q err=%v", config, err)
+	}
+}
+
+func TestGeneralFallbackFailureAfterCommitRestoresWorkspaceSnapshot(t *testing.T) {
+	e := newEnv(t, []agentStep{
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Standard repair could not fix this."}`}}},
+		{calls: []agentCall{{name: "write_workspace_file", arguments: `{"path":"config.json","content":"{\"theme\":\"dark\"}"}`}}},
+		{calls: []agentCall{{name: "write_workspace_file", arguments: `{"path":"new-file.txt","content":"added"}`}}},
+		{calls: []agentCall{{name: "sqlite_exec", arguments: insertMigrationSQL()}}},
+		{calls: []agentCall{{name: "commit_fix", arguments: `{"summary":"general workspace fix"}`}}},
+		{status: http.StatusInternalServerError},
+	}, testdb.Options{})
+	configPath := filepath.Join(e.userData, "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"theme":"light"}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Start(t.Context(), StartRequest{GeneralFallback: true}); err == nil {
+		t.Fatal("expected the general fallback run to fail")
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseRolledBack || snapshot.Outcome != "failed and rolled back" {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	config, err := os.ReadFile(configPath)
+	if err != nil || string(config) != `{"theme":"light"}` {
+		t.Fatalf("restored config = %q err=%v", config, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.userData, "new-file.txt")); !os.IsNotExist(err) {
+		t.Fatalf("added workspace file survived rollback: %v", err)
+	}
+	if count := e.migrationCount(t); count != 0 {
+		t.Fatalf("restored migrations = %d", count)
+	}
+}
+
+func TestGeneralFallbackWithoutCommitLeavesLiveDataAlone(t *testing.T) {
+	e := newEnv(t, []agentStep{
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"Standard repair could not fix this."}`}}},
+		{calls: []agentCall{{name: "write_workspace_file", arguments: `{"path":"config.json","content":"{\"theme\":\"dark\"}"}`}}},
+		{calls: []agentCall{{name: "finish", arguments: `{"summary":"No safe fix."}`}}},
+	}, testdb.Options{})
+	configPath := filepath.Join(e.userData, "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"theme":"light"}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Prepare(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.session.Start(t.Context(), StartRequest{GeneralFallback: true}); err == nil {
+		t.Fatal("expected general fallback to fail without a commit")
+	}
+	snapshot := e.session.Snapshot()
+	if snapshot.Phase != PhaseFailed {
+		t.Fatalf("snapshot = %+v", snapshot)
+	}
+	config, err := os.ReadFile(configPath)
+	if err != nil || string(config) != `{"theme":"light"}` {
+		t.Fatalf("live config changed without commit: %q err=%v", config, err)
+	}
+	if _, err := os.Stat(filepath.Join(snapshot.SessionDir, "general-workspace")); !os.IsNotExist(err) {
+		t.Fatalf("general workspace was not cleaned up: %v", err)
 	}
 }
 

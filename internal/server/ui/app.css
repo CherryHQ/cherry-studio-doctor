@@ -1293,6 +1293,12 @@ button:disabled {
   margin-bottom: 0;
 }
 
+.risk .fallback-opt {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
 .risk-warning svg {
   flex: 0 0 auto;
   width: 16px;

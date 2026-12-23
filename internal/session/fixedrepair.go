@@ -128,6 +128,9 @@ func (s *Session) reportMigration(dbPath, folder string, view migrationchain.Vie
 	if view.Status == migrationchain.StatusFork {
 		s.migration = &migrationPlan{Folder: folder, View: view}
 	}
+	if view.Status == migrationchain.StatusAhead {
+		s.migrationAhead = true
+	}
 	s.mu.Unlock()
 	s.addActivity(Activity{Kind: "finding", Name: "migration-ledger", Summary: summary, OK: severity != model.SeverityError})
 }

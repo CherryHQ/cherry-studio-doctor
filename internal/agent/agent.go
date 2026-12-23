@@ -6,29 +6,44 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CherryHQ/cherry-studio-doctor/internal/model"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/providers"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/redact"
 	"github.com/CherryHQ/cherry-studio-doctor/internal/sqlitex"
+	piagent "github.com/sky-valley/pi/agent"
+	pi "github.com/sky-valley/pi/ai"
+	piproviders "github.com/sky-valley/pi/ai/providers"
 )
 
 //go:embed prompt.md
 var systemPrompt string
 
+//go:embed prompt_general.md
+var generalSystemPrompt string
+
 const (
-	maxIterations = 16
-	maxToolCalls  = 30
-	maxToolOutput = 12 * 1024
+	maxIterations        = 16
+	maxToolCalls         = 30
+	maxGeneralIterations = 24
+	maxGeneralToolCalls  = 50
+	maxToolOutput        = 12 * 1024
+	maxGeneralToolOutput = 24 * 1024
+	budgetNudge          = "Tool call budget is nearly exhausted. If the blocking condition is confirmed, apply the smallest fix in the sandbox now, then call commit_fix and finish."
+	generalBudgetNudge   = "Tool call budget is nearly exhausted. If the fix in the workspace is ready, call commit_fix now, then finish; otherwise finish with fixed=false."
 )
 
 type Event struct {
@@ -50,9 +65,15 @@ type Options struct {
 	Findings     []model.Finding
 	Secrets      *redact.Secrets
 	Emit         func(Event)
-	OnCommit     func()
+	OnCommit     func() error
 	Client       *http.Client
 	VerifyToolOK bool
+
+	General       bool
+	WorkspaceDir  string
+	WorkspaceDB   string
+	WorkspaceHome string
+	WorkspaceTmp  string
 }
 
 type Result struct {
@@ -63,44 +84,17 @@ type Result struct {
 	Iterations int    `json:"iterations"`
 }
 
-type message struct {
-	Role       string     `json:"role"`
-	Content    string     `json:"content,omitempty"`
-	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
-}
-
-type toolCall struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
-}
-
-type chatResponse struct {
-	Choices []struct {
-		Message struct {
-			Content   json.RawMessage `json:"content"`
-			ToolCalls []toolCall      `json:"tool_calls"`
-			Function  *struct {
-				Name      string `json:"name"`
-				Arguments string `json:"arguments"`
-			} `json:"function_call"`
-		} `json:"message"`
-	} `json:"choices"`
-	Error *struct {
-		Message string `json:"message"`
-	} `json:"error"`
-}
-
 type Runner struct {
 	options      Options
-	messages     []message
+	agent        *piagent.Agent
+	iterations   int
 	toolCalls    int
 	committed    bool
 	budgetNudged bool
+	finished     bool
+	summary      string
+	lastText     string
+	runErr       error
 	dbPath       string
 	trace        *os.File
 	secrets      *redact.Secrets
@@ -118,6 +112,13 @@ func New(options Options) *Runner {
 	}
 	runner := &Runner{options: options, secrets: options.Secrets}
 	runner.dbPath = filepath.Join(options.SandboxDir, "cherrystudio.sqlite")
+	if options.General {
+		if options.WorkspaceDB != "" {
+			runner.dbPath = options.WorkspaceDB
+		} else if options.WorkspaceDir != "" {
+			runner.dbPath = filepath.Join(options.WorkspaceDir, "Data", "cherrystudio.sqlite")
+		}
+	}
 	trace, err := os.OpenFile(filepath.Join(options.WorkDir, "agent-trace.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err == nil {
 		runner.trace = trace
@@ -139,80 +140,290 @@ func (r *Runner) Run(ctx context.Context) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.messages = []message{
-		{Role: "system", Content: systemPrompt},
-		{Role: "user", Content: contextMessage},
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	result := &Result{}
-	for iteration := 0; iteration < maxIterations; iteration++ {
-		result.Iterations = iteration + 1
+	r.agent = r.newAgent(r.model())
+	r.agent.Subscribe(r.handleEvent)
+	err = r.agent.PromptMessages(ctx, []piagent.AgentMessage{
+		pi.NewUserText(contextMessage, time.Now().UnixMilli()),
+	})
+	if r.runErr != nil {
+		return nil, r.runErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("model request failed: %s", r.secrets.Redact(err.Error()))
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	summary := r.summary
+	if summary == "" {
+		summary = strings.TrimSpace(r.lastText)
+	}
+	return &Result{
+		Summary:    summary,
+		Fixed:      r.committed,
+		DBChanged:  r.committed,
+		ToolCalls:  r.toolCalls,
+		Iterations: r.iterations,
+	}, nil
+}
+
+var doctorModelCompat = json.RawMessage(`{
+	"supportsStore": false,
+	"supportsUsageInStreaming": false,
+	"supportsDeveloperRole": false,
+	"supportsReasoningEffort": false,
+	"supportsLongCacheRetention": false,
+	"sendSessionAffinityHeaders": false,
+	"maxTokensField": "max_tokens",
+	"supportsFinishReason": true
+}`)
+
+func (r *Runner) model() *pi.Model {
+	providerID := r.options.Candidate.ProviderID
+	if providerID == "" {
+		providerID = "cherry-studio-doctor"
+	}
+	return &pi.Model{
+		ID:        r.options.Candidate.ModelID,
+		Name:      r.options.Candidate.ModelID,
+		Api:       pi.APIOpenAICompletions,
+		Provider:  providerID,
+		BaseURL:   modelBaseURL(r.options.Candidate),
+		Input:     []string{"text"},
+		MaxTokens: 3072,
+		Compat:    doctorModelCompat,
+	}
+}
+
+func modelBaseURL(candidate model.Candidate) string {
+	raw := strings.TrimRight(strings.TrimSpace(candidate.BaseURL), "/")
+	trimmed := strings.TrimSuffix(raw, "#")
+	if strings.HasSuffix(trimmed, "/chat/completions") {
+		candidate.BaseURL = strings.TrimSuffix(trimmed, "/chat/completions")
+	}
+	return providers.EndpointBase(candidate)
+}
+
+func (r *Runner) maxIterations() int {
+	if r.options.General {
+		return maxGeneralIterations
+	}
+	return maxIterations
+}
+
+func (r *Runner) maxToolCalls() int {
+	if r.options.General {
+		return maxGeneralToolCalls
+	}
+	return maxToolCalls
+}
+
+func (r *Runner) maxOutput() int {
+	if r.options.General {
+		return maxGeneralToolOutput
+	}
+	return maxToolOutput
+}
+
+func (r *Runner) newAgent(agentModel *pi.Model) *piagent.Agent {
+	prompt := systemPrompt
+	if r.options.General {
+		prompt = generalSystemPrompt
+	}
+	temperature := 0.1
+	maxTokens := 3072
+	apiKey := r.options.Candidate.APIKey
+	if apiKey == "" {
+		apiKey = "unused"
+	}
+	headers := pi.ProviderHeaders{}
+	if r.options.Candidate.APIKey == "" {
+		headers["authorization"] = nil
+	}
+	return piagent.NewAgent(piagent.AgentOptions{
+		InitialState: &piagent.AgentState{
+			SystemPrompt:  prompt,
+			Model:         agentModel,
+			ThinkingLevel: piagent.ThinkOff,
+			Tools:         r.agentTools(),
+		},
+		StreamFn: func(ctx context.Context, model *pi.Model, req pi.TranscriptContext, opts *pi.SimpleStreamOptions) *pi.AssistantMessageEventStream {
+			streamOpts := pi.SimpleStreamOptions{}
+			if opts != nil {
+				streamOpts = *opts
+			}
+			streamOpts.ToolChoice = pi.ToolChoiceAuto
+			return piproviders.StreamSimpleOpenAICompletions(ctx, model, req, &streamOpts)
+		},
+		GetApiKey:     func(string) string { return apiKey },
+		Headers:       headers,
+		HTTPClient:    r.options.Client,
+		MaxRetries:    0,
+		TimeoutMs:     90000,
+		Temperature:   &temperature,
+		MaxTokens:     &maxTokens,
+		Identity:      &pi.ClientIdentity{Attribution: pi.NoAttribution},
+		ToolExecution: piagent.ToolSequential,
+		TransformContext: func(_ context.Context, messages []piagent.AgentMessage) []piagent.AgentMessage {
+			if len(messages) <= 40 {
+				return messages
+			}
+			trimmed := make([]piagent.AgentMessage, 0, 32)
+			trimmed = append(trimmed, messages[:2]...)
+			trimmed = append(trimmed, messages[len(messages)-30:]...)
+			return trimmed
+		},
+		FinishTurn: func(context.Context, piagent.AgentTurnContext) piagent.AgentTurnDecision {
+			if r.finished {
+				return piagent.TurnEnd
+			}
+			return ""
+		},
+	})
+}
+
+func (r *Runner) agentTools() []piagent.AgentTool {
+	definitions := toolDefinitions(r.options.General)
+	tools := make([]piagent.AgentTool, 0, len(definitions))
+	for _, definition := range definitions {
+		definition := definition
+		tools = append(tools, piagent.AgentTool{
+			Name:          definition.Name,
+			Description:   definition.Description,
+			Label:         definition.Label,
+			Parameters:    definition.Parameters,
+			ExecutionMode: piagent.ToolSequential,
+			Execute: func(ctx context.Context, _ string, params map[string]any, _ piagent.ToolUpdateFunc) (piagent.AgentToolResult, error) {
+				return r.runTool(ctx, definition.Name, params), nil
+			},
+		})
+	}
+	return tools
+}
+
+func (r *Runner) runTool(ctx context.Context, name string, params map[string]any) piagent.AgentToolResult {
+	if r.finished {
+		value := map[string]any{"ok": false, "error": "agent already finished"}
+		encoded, _ := json.Marshal(value)
+		return piagent.AgentToolResult{
+			Content:   pi.ContentList{pi.TextContent{Text: string(encoded)}},
+			Details:   value,
+			IsError:   true,
+			Terminate: true,
+		}
+	}
+	value := r.executeArgs(ctx, name, params)
+	if name == "finish" && value["ok"] == true {
+		r.finished = true
+		r.summary = stringOf(value["summary"])
+	}
+	encoded, _ := json.Marshal(value)
+	content := string(encoded)
+	if limit := r.maxOutput(); len(content) > limit {
+		content = content[:limit] + `...truncated`
+	}
+	return piagent.AgentToolResult{
+		Content:   pi.ContentList{pi.TextContent{Text: content}},
+		Details:   value,
+		IsError:   value["ok"] != true,
+		Terminate: name == "finish" && value["ok"] == true,
+	}
+}
+
+func (r *Runner) handleEvent(ctx context.Context, event piagent.AgentEvent) error {
+	if r.runErr != nil {
+		return nil
+	}
+	switch event.Type {
+	case piagent.EvTurnStart:
+		r.iterations++
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			r.runErr = err
+			return err
 		}
-		response, raw, err := r.call(ctx)
-		if err != nil {
-			return nil, err
+		if r.iterations > r.maxIterations() {
+			r.runErr = fmt.Errorf("agent stopped after %d iterations without finishing", r.maxIterations())
+			return r.runErr
 		}
-		r.traceJSON(map[string]any{"type": "assistant", "iteration": iteration, "content": r.secrets.Redact(extractContent(response))})
-		if len(response.Choices) == 0 {
-			return nil, fmt.Errorf("model returned no choices")
+	case piagent.EvMessageEnd:
+		message, ok := assistantMessage(event.Message)
+		if !ok {
+			return nil
 		}
-		choice := response.Choices[0].Message
-		text := extractContent(response)
+		if message.StopReason == pi.StopError || message.StopReason == pi.StopAborted {
+			if err := ctx.Err(); err != nil {
+				r.runErr = err
+			} else {
+				detail := strings.TrimSpace(message.ErrorMessage)
+				if detail == "" {
+					detail = fmt.Sprintf("model stopped: %s", message.StopReason)
+				}
+				r.runErr = fmt.Errorf("model request failed: %s", r.secrets.Redact(detail))
+			}
+			return nil
+		}
+		text := assistantText(message)
+		r.lastText = r.secrets.Redact(text)
 		if text != "" {
-			r.emit(Event{Kind: "note", Text: r.secrets.Redact(text)})
+			r.emit(Event{Kind: "note", Text: text})
 		}
-		calls := choice.ToolCalls
-		if len(calls) == 0 && choice.Function != nil {
-			legacy := toolCall{ID: "legacy", Type: "function"}
-			legacy.Function.Name = choice.Function.Name
-			legacy.Function.Arguments = choice.Function.Arguments
-			calls = []toolCall{legacy}
+		iteration := r.iterations - 1
+		if iteration < 0 {
+			iteration = 0
 		}
-		if len(calls) == 0 {
-			result.Summary = strings.TrimSpace(text)
-			result.Fixed = r.committed
-			result.DBChanged = r.committed
-			return result, nil
+		r.traceJSON(map[string]any{"type": "assistant", "iteration": iteration, "content": r.secrets.Redact(text)})
+	case piagent.EvToolExecutionStart:
+		if r.finished {
+			return nil
 		}
-		r.messages = append(r.messages, message{Role: "assistant", Content: text, ToolCalls: calls})
-		if r.toolCalls+len(calls) > maxToolCalls {
-			return nil, fmt.Errorf("tool call limit reached (%d)", maxToolCalls)
+		r.toolCalls++
+		if r.toolCalls > r.maxToolCalls() {
+			r.runErr = fmt.Errorf("tool call limit reached (%d)", r.maxToolCalls())
+			return r.runErr
 		}
-		for _, call := range calls {
-			r.toolCalls++
-			result.ToolCalls = r.toolCalls
-			value := r.execute(ctx, call.Function.Name, call.Function.Arguments)
-			encoded, _ := json.Marshal(value)
-			content := string(encoded)
-			if len(content) > maxToolOutput {
-				content = content[:maxToolOutput] + `...truncated`
-			}
-			r.messages = append(r.messages, message{Role: "tool", ToolCallID: call.ID, Content: content})
-			if call.Function.Name == "commit_fix" && value["ok"] == true {
-				r.committed = true
-				result.DBChanged = true
-			}
-			if call.Function.Name == "finish" && value["ok"] == true {
-				result.Summary = stringOf(value["summary"])
-				result.Fixed = r.committed
-				result.DBChanged = r.committed
-				return result, nil
-			}
+	case piagent.EvTurnEnd:
+		if len(event.ToolResults) == 0 || r.budgetNudged || r.committed || r.finished {
+			return nil
 		}
-		if !r.budgetNudged && !r.committed && r.toolCalls >= maxToolCalls-8 {
+		if r.toolCalls >= r.maxToolCalls()-8 {
 			r.budgetNudged = true
-			r.messages = append(r.messages, message{
-				Role:    "user",
-				Content: "Tool call budget is nearly exhausted. If the blocking condition is confirmed, apply the smallest fix in the sandbox now, then call commit_fix and finish.",
-			})
+			nudge := budgetNudge
+			if r.options.General {
+				nudge = generalBudgetNudge
+			}
+			r.agent.Steer(pi.NewUserText(nudge, time.Now().UnixMilli()))
 		}
-		if len(r.messages) > 40 {
-			r.messages = append(r.messages[:2], r.messages[len(r.messages)-30:]...)
-		}
-		_ = raw
 	}
-	return nil, fmt.Errorf("agent stopped after %d iterations without finishing", maxIterations)
+	return nil
+}
+
+func assistantMessage(message piagent.AgentMessage) (*pi.AssistantMessage, bool) {
+	switch typed := message.(type) {
+	case *pi.AssistantMessage:
+		return typed, typed != nil
+	case pi.AssistantMessage:
+		return &typed, true
+	default:
+		return nil, false
+	}
+}
+
+func assistantText(message *pi.AssistantMessage) string {
+	var builder strings.Builder
+	for _, content := range message.Content {
+		switch typed := content.(type) {
+		case pi.TextContent:
+			builder.WriteString(typed.Text)
+		case *pi.TextContent:
+			if typed != nil {
+				builder.WriteString(typed.Text)
+			}
+		}
+	}
+	return builder.String()
 }
 
 func (r *Runner) emit(event Event) {
@@ -222,6 +433,18 @@ func (r *Runner) emit(event Event) {
 }
 
 func (r *Runner) prepareSandbox() error {
+	if r.options.General {
+		if r.options.WorkspaceDir == "" {
+			return errors.New("general workspace is not configured")
+		}
+		if _, err := os.Stat(r.options.WorkspaceDir); err != nil {
+			return fmt.Errorf("general workspace is missing: %w", err)
+		}
+		if _, err := os.Stat(r.dbPath); err != nil {
+			return fmt.Errorf("workspace database is missing: %w", err)
+		}
+		return nil
+	}
 	if err := os.MkdirAll(r.options.SandboxDir, 0o700); err != nil {
 		return err
 	}
@@ -246,91 +469,36 @@ func (r *Runner) prepareSandbox() error {
 
 func (r *Runner) contextMessage() (string, error) {
 	var tables []string
-	if handle, err := sqlitex.OpenSnapshot(r.options.Database); err == nil {
+	if handle, err := sqlitex.OpenSnapshot(r.dbPath); err == nil {
 		tables = sqlitex.ListTables(handle.SQL)
 		handle.Close()
 	}
 	sort.Strings(tables)
 	findings, _ := json.Marshal(r.options.Findings)
 	payload := map[string]any{
-		"userData":   r.options.UserData,
-		"database":   r.options.Database,
-		"logsDir":    r.options.LogsDir,
-		"tables":     tables,
-		"findings":   json.RawMessage(findings),
-		"model":      r.options.Candidate.ModelID,
-		"sandbox":    r.options.SandboxDir,
-		"bootConfig": r.options.BootConfig,
+		"database": r.dbPath,
+		"logsDir":  r.options.LogsDir,
+		"tables":   tables,
+		"findings": json.RawMessage(findings),
+		"model":    r.options.Candidate.ModelID,
+	}
+	if r.options.General {
+		payload["general"] = true
+		payload["workspace"] = r.options.WorkspaceDir
+		payload["home"] = r.options.WorkspaceHome
+		payload["tmp"] = r.options.WorkspaceTmp
+		payload["database"] = r.dbPath
+	} else {
+		payload["userData"] = r.options.UserData
+		payload["sandbox"] = r.options.SandboxDir
+		payload["bootConfig"] = r.options.BootConfig
 	}
 	data, _ := json.MarshalIndent(payload, "", "  ")
-	return "Diagnose and repair this Cherry Studio installation.\n\n" + string(data), nil
-}
-
-func (r *Runner) call(ctx context.Context) (*chatResponse, []byte, error) {
-	body := map[string]any{
-		"model":       r.options.Candidate.ModelID,
-		"messages":    r.messages,
-		"tools":       toolDefinitions(),
-		"tool_choice": "auto",
-		"temperature": 0.1,
-		"max_tokens":  3072,
-		"stream":      false,
+	prefix := "Diagnose and repair this Cherry Studio installation.\n\n"
+	if r.options.General {
+		prefix = "Standard database repair did not resolve the startup failure. Use the general fallback tools inside the isolated workspace to diagnose and repair this Cherry Studio installation.\n\n"
 	}
-	data, _ := json.Marshal(body)
-	endpoint := providers.ChatEndpoint(providers.EndpointBase(r.options.Candidate))
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
-	if err != nil {
-		return nil, nil, err
-	}
-	request.Header.Set("Content-Type", "application/json")
-	if r.options.Candidate.APIKey != "" {
-		request.Header.Set("Authorization", "Bearer "+r.options.Candidate.APIKey)
-	}
-	response, err := r.options.Client.Do(request)
-	if err != nil {
-		return nil, nil, fmt.Errorf("model request failed: %s", r.secrets.Redact(err.Error()))
-	}
-	defer response.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
-	if err != nil {
-		return nil, nil, err
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, nil, fmt.Errorf("model HTTP %d: %s", response.StatusCode, r.secrets.Redact(truncateText(string(raw), 300)))
-	}
-	var parsed chatResponse
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, nil, fmt.Errorf("model returned invalid JSON: %s", r.secrets.Redact(err.Error()))
-	}
-	if parsed.Error != nil {
-		return nil, nil, fmt.Errorf("model error: %s", r.secrets.Redact(parsed.Error.Message))
-	}
-	return &parsed, raw, nil
-}
-
-func extractContent(response *chatResponse) string {
-	if len(response.Choices) == 0 {
-		return ""
-	}
-	raw := response.Choices[0].Message.Content
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		return text
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(raw, &parts) == nil {
-		var builder strings.Builder
-		for _, part := range parts {
-			if part.Type == "text" {
-				builder.WriteString(part.Text)
-			}
-		}
-		return builder.String()
-	}
-	return ""
+	return prefix + string(data), nil
 }
 
 func (r *Runner) traceJSON(value map[string]any) {
@@ -349,6 +517,10 @@ func (r *Runner) execute(ctx context.Context, name, arguments string) map[string
 			return map[string]any{"ok": false, "error": "invalid tool arguments: " + err.Error()}
 		}
 	}
+	return r.executeArgs(ctx, name, args)
+}
+
+func (r *Runner) executeArgs(ctx context.Context, name string, args map[string]any) map[string]any {
 	if args == nil {
 		args = map[string]any{}
 	}
@@ -380,6 +552,12 @@ func (r *Runner) dispatch(ctx context.Context, name string, args map[string]any)
 		return r.sqliteExec(args)
 	case "write_sandbox_file":
 		return r.writeSandboxFile(args)
+	case "run_shell":
+		return r.runShell(ctx, args)
+	case "write_workspace_file":
+		return r.writeWorkspaceFile(args)
+	case "delete_workspace_file":
+		return r.deleteWorkspaceFile(args)
 	case "commit_fix":
 		return r.commitFix(args)
 	case "finish":
@@ -396,13 +574,56 @@ func (r *Runner) dispatch(ctx context.Context, name string, args map[string]any)
 var safePath = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
 func (r *Runner) resolve(path string, sandbox bool) (string, error) {
-	clean := filepath.Clean(strings.TrimPrefix(path, "/"))
-	if clean == "." || strings.HasPrefix(clean, "..") || !safePath.MatchString(clean) {
-		return "", fmt.Errorf("path is outside the allowed area: %s", path)
+	if r.options.General {
+		return r.resolveWorkspace(path)
 	}
 	root := r.options.UserData
 	if sandbox {
 		root = r.options.SandboxDir
+	}
+	return resolveIn(path, root)
+}
+
+func (r *Runner) resolveWorkspace(path string) (string, error) {
+	target, err := resolveIn(path, r.options.WorkspaceDir)
+	if err != nil {
+		return "", err
+	}
+	if err := ensureNoSymlink(r.options.WorkspaceDir, target); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+func ensureNoSymlink(root, target string) error {
+	relative, err := filepath.Rel(root, target)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("path is outside the allowed area: %s", target)
+	}
+	current := root
+	for _, part := range strings.Split(relative, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("path crosses a symlink inside the workspace: %s", relative)
+		}
+	}
+	return nil
+}
+
+func resolveIn(path, root string) (string, error) {
+	clean := filepath.Clean(strings.TrimPrefix(path, "/"))
+	if clean == "." || strings.HasPrefix(clean, "..") || !safePath.MatchString(clean) {
+		return "", fmt.Errorf("path is outside the allowed area: %s", path)
 	}
 	return filepath.Join(root, clean), nil
 }
@@ -444,6 +665,9 @@ func (r *Runner) readFile(args map[string]any) map[string]any {
 	}
 	info, err := os.Stat(target)
 	if err != nil {
+		if r.options.General {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
 		if target, err = r.resolve(path, true); err != nil {
 			return map[string]any{"ok": false, "error": err.Error()}
 		}
@@ -564,9 +788,225 @@ func (r *Runner) writeSandboxFile(args map[string]any) map[string]any {
 	return map[string]any{"ok": true, "path": path, "bytes": len(content)}
 }
 
+func (r *Runner) writeWorkspaceFile(args map[string]any) map[string]any {
+	if !r.options.General {
+		return map[string]any{"ok": false, "error": "write_workspace_file is available only in the general fallback"}
+	}
+	path := stringOf(args["path"])
+	content := stringOf(args["content"])
+	target, err := r.resolveWorkspace(path)
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	if r.isDatabaseTarget(target) {
+		return map[string]any{"ok": false, "error": "use sqlite_exec to change the database"}
+	}
+	if info, err := os.Stat(target); err == nil && info.IsDir() {
+		return map[string]any{"ok": false, "error": "path is a directory"}
+	}
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(target); err == nil {
+		mode = info.Mode().Perm()
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	if err := os.WriteFile(target, []byte(content), mode); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	return map[string]any{"ok": true, "path": path, "bytes": len(content)}
+}
+
+func (r *Runner) deleteWorkspaceFile(args map[string]any) map[string]any {
+	if !r.options.General {
+		return map[string]any{"ok": false, "error": "delete_workspace_file is available only in the general fallback"}
+	}
+	path := stringOf(args["path"])
+	target, err := r.resolveWorkspace(path)
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	if r.isDatabaseTarget(target) {
+		return map[string]any{"ok": false, "error": "the database file cannot be deleted"}
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	if info.IsDir() {
+		return map[string]any{"ok": false, "error": "path is a directory"}
+	}
+	if err := os.Remove(target); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	return map[string]any{"ok": true, "path": path}
+}
+
+func (r *Runner) isDatabaseTarget(target string) bool {
+	cleanTarget := filepath.Clean(target)
+	db := filepath.Clean(r.dbPath)
+	if cleanTarget == db {
+		return true
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if cleanTarget == db+suffix {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runner) runShell(ctx context.Context, args map[string]any) map[string]any {
+	if !r.options.General {
+		return map[string]any{"ok": false, "error": "run_shell is available only in the general fallback"}
+	}
+	command := strings.TrimSpace(stringOf(args["command"]))
+	if command == "" {
+		return map[string]any{"ok": false, "error": "command is required"}
+	}
+	timeout := intOf(args["timeout_seconds"])
+	if timeout <= 0 {
+		timeout = 30
+	}
+	if timeout > 120 {
+		timeout = 120
+	}
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	defer cancel()
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", command)
+	} else {
+		shell := "/bin/sh"
+		if _, err := exec.LookPath("bash"); err == nil {
+			shell = "bash"
+		}
+		cmd = exec.Command(shell, "-c", command)
+	}
+	configureShellCommand(cmd)
+	cmd.Dir = r.options.WorkspaceDir
+	cmd.Env = r.shellEnvironment()
+	stdout := &limitedBuffer{limit: 6000}
+	stderr := &limitedBuffer{limit: 4000}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var err error
+	timedOut := false
+	select {
+	case err = <-done:
+	case <-runCtx.Done():
+		killShellCommand(cmd)
+		err = <-done
+		if runCtx.Err() == context.DeadlineExceeded {
+			timedOut = true
+		}
+	}
+	result := map[string]any{
+		"ok":       true,
+		"stdout":   stdout.String(),
+		"stderr":   stderr.String(),
+		"exitCode": 0,
+		"timedOut": timedOut,
+	}
+	if timedOut {
+		result["exitCode"] = -1
+		result["error"] = fmt.Sprintf("command timed out after %d seconds", timeout)
+		return result
+	}
+	if ctx.Err() != nil {
+		result["ok"] = false
+		result["exitCode"] = -1
+		result["error"] = "command cancelled"
+		return result
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			result["exitCode"] = exitErr.ExitCode()
+			return result
+		}
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
+	return result
+}
+
+func (r *Runner) shellEnvironment() []string {
+	allowed := []string{"PATH", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "USER", "LOGNAME", "SystemRoot", "COMSPEC", "PATHEXT", "WINDIR"}
+	env := make([]string, 0, len(allowed)+6)
+	for _, key := range allowed {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	env = append(env,
+		"HOME="+r.options.WorkspaceHome,
+		"USERPROFILE="+r.options.WorkspaceHome,
+		"TMPDIR="+r.options.WorkspaceTmp,
+		"TMP="+r.options.WorkspaceTmp,
+		"TEMP="+r.options.WorkspaceTmp,
+		"CHERRY_STUDIO_DOCTOR_WORKSPACE="+r.options.WorkspaceDir,
+	)
+	return env
+}
+
+type limitedBuffer struct {
+	mu        sync.Mutex
+	buffer    bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *limitedBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.limit > 0 {
+		remaining := b.limit - b.buffer.Len()
+		if remaining > 0 {
+			if len(data) > remaining {
+				_, _ = b.buffer.Write(data[:remaining])
+				b.truncated = true
+			} else {
+				_, _ = b.buffer.Write(data)
+			}
+		} else if len(data) > 0 {
+			b.truncated = true
+		}
+	}
+	return len(data), nil
+}
+
+func (b *limitedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	text := b.buffer.String()
+	if b.truncated {
+		text += "\n...truncated"
+	}
+	return text
+}
+
 func (r *Runner) commitFix(args map[string]any) map[string]any {
 	if r.committed {
 		return map[string]any{"ok": false, "error": "fix was already committed"}
+	}
+	summary := stringOf(args["summary"])
+	if summary == "" {
+		summary = "Applied a verified database fix."
+	}
+	if r.options.General {
+		if r.options.OnCommit == nil {
+			return map[string]any{"ok": false, "error": "workspace apply is not configured"}
+		}
+		if err := r.options.OnCommit(); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
+		r.committed = true
+		return map[string]any{"ok": true, "summary": summary}
 	}
 	if _, err := os.Stat(r.dbPath); err != nil {
 		return map[string]any{"ok": false, "error": "sandbox database is missing"}
@@ -589,13 +1029,11 @@ func (r *Runner) commitFix(args map[string]any) map[string]any {
 	if err := sqlitex.CopyFile(r.dbPath, r.options.Database); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}
 	}
-	summary := stringOf(args["summary"])
-	if summary == "" {
-		summary = "Applied a verified database fix."
-	}
 	r.committed = true
 	if r.options.OnCommit != nil {
-		r.options.OnCommit()
+		if err := r.options.OnCommit(); err != nil {
+			return map[string]any{"ok": false, "error": err.Error()}
+		}
 	}
 	return map[string]any{"ok": true, "summary": summary, "quickCheck": quick}
 }
@@ -703,8 +1141,10 @@ func summarize(name string, args map[string]any) string {
 		return collapse(stringOf(args["sql"]))
 	case "search_logs":
 		return stringOf(args["pattern"])
-	case "read_file", "list_files", "write_sandbox_file":
+	case "read_file", "list_files", "write_sandbox_file", "write_workspace_file", "delete_workspace_file":
 		return stringOf(args["path"])
+	case "run_shell":
+		return collapse(stringOf(args["command"]))
 	case "commit_fix", "finish":
 		return collapse(stringOf(args["summary"]))
 	default:

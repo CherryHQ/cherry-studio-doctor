@@ -21,7 +21,8 @@ internal/
   backup/ archive/    snapshot, verify, restore
   ledger/             state machine, atomic persistence
   providers/          DB discovery, registry, ranking, validation
-  agent/              in-process tool-calling repair loop
+  agent/              in-process tool-calling repair loop (standard and general)
+  workspace/          isolated user-data copy, diff, apply, and undo snapshot
   verify/             relaunch, liveness, log scan
   report/ redact/     markdown report and secret redaction
   server/             loopback HTTP, token, SSE, embedded UI
@@ -36,10 +37,13 @@ docs/                 bilingual repair guide
 4. Reads enabled providers, API keys, models, and endpoint overrides from the database; resolves missing base URLs from the embedded provider registry and ranks candidates. When none are found or validated, the repair page accepts a manually entered provider and model with an optional Base URL and API key; local endpoints may leave the key empty.
 5. Validates the selected model by forcing a `report_ready` tool call, trying a bounded candidate chain. Manually entered models run the same check before they can be selected. A model that cannot call tools is unusable for repair.
 6. Creates a verified archive before anything changes (`full`, `db`, or `minimal`; the journal recovery archives the database files byte-for-byte), records its SHA-256 in a ledger, and waits for the confirmation click.
-7. Runs the repair agent in-process. Its tools read the user data and edit a sandbox copy of the database and files; `commit_fix` applies the tested result to live data only after `quick_check` passes.
-8. Relaunches Cherry Studio and requires it to stay alive without new fatal log entries. On failure, restores the backup (or a quarantine copy when the live database changed since preflight) and marks the ledger `rolled_back`.
+7. Runs the repair agent in-process. Repairs use three tiers: model-free fixed repairs, the standard repair agent whose tools read the user data and edit a sandbox copy of the database and files, and an opt-in general fallback agent. The standard agent's `commit_fix` applies its tested result to live data only after `quick_check` passes.
+8. When standard repair applies no fix and the user opted in with the confirmation checkbox or `--general-fallback`, the general fallback agent runs with shell (bash on macOS/Linux, PowerShell on Windows) and workspace file/SQL tools on an isolated copy of the user data directory. The shell runs with the current user's OS permissions, not an OS-level sandbox, and only changes inside the workspace are candidates for commit. `commit_fix` validates the workspace database, records an undo snapshot of every touched file and database sidecar, and applies the diff to live data; startup verification and manual rollback restore that snapshot.
+9. Relaunches Cherry Studio and requires it to stay alive without new fatal log entries. On failure, restores the backup (or the general workspace undo snapshot, or a quarantine copy when the live database changed since preflight) and marks the ledger `rolled_back`.
 
-There is no shell tool and nothing is downloaded at repair time.
+On macOS, when the installed app is missing or damaged, its version metadata is corrupt, the executable is not runnable, startup verification fails, or the database migration ledger is ahead of the installed app's bundled chain, Doctor can install the current release without a model. It reads `latest-mac.yml` from `https://releases.cherry-ai.com` (or `--release-feed`, with loopback HTTP allowed for tests), downloads the **Cherry Studio.app** archive for the host architecture, checks its size and SHA-512, verifies the bundle identifier, version, executable, and `codesign --verify --deep --strict`, then stages and swaps the app while keeping the previous bundle hidden until cleanup. A failed startup check or manual rollback restores both the previous app and the backed-up user data. The release feed is validated to HTTPS (except loopback test URLs), archive extraction rejects traversal, symlinks leaving the staging directory, and unexpected entries, and the download is removed after use.
+
+The general fallback is explicitly opt-in and is never started by default. Its shell commands are bounded by timeout and output limits and run with `HOME`/`TMPDIR` inside the workspace, but they retain the current user's OS permissions; workspace file tools refuse database/sidecar writes and symlink escapes. Apart from the official Cherry Studio installer downloaded during automatic app installation, no other program is downloaded at repair time.
 
 ## Backup preview and restore
 
@@ -106,7 +110,7 @@ When the repository has Apple signing secrets, the macOS binaries are signed wit
 ## Security notes
 
 - The server binds `127.0.0.1` on an ephemeral port. Every API request requires a 32-byte token delivered in the URL fragment and sent as `Authorization: Bearer`; the server checks `Host`/`Origin`, sends no CORS headers, never logs the token, and serves the embedded UI under a strict CSP.
-- The agent has no shell. File and SQL tools are confined to the user data directory and a sandbox copy; the live database changes only through `commit_fix` after `quick_check`. Paths are canonicalized and SQL is single-statement.
+- The standard repair agent has no shell. Its file and SQL tools are confined to the user data directory and a sandbox copy; the live database changes only through `commit_fix` after `quick_check`. Paths are canonicalized and SQL is single-statement. The opt-in general fallback adds a bounded shell and workspace file/delete tools on an isolated copy of user data; it runs with the current user's OS permissions rather than an OS-level sandbox, and only workspace diffs are applied, after recording an undo snapshot.
 - API keys are read from the database or entered in the manual model form and are never written to the model prompt; they are redacted from the trace, report, logs, and UI. `agent-trace.jsonl` is written `0600`.
 - Diagnostics upload is consent-gated: a failed or rolled-back run shows the disclosure, and the signed request is only sent after an explicit checkbox confirmation.
 - The verified backup is the recovery boundary. Files created outside the backed-up scope cannot be restored.
